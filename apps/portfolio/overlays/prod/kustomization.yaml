@@ -22,8 +22,16 @@ patches:
       spec:
         template:
           spec:
+            dnsConfig:
+              nameservers:
+                - 169.254.169.254
+              options:
+                - name: timeout
+                  value: "1"
             containers:
               - name: portfolio
                 env:
+                  - name: PROFILE
+                    value: prod
                   - name: SPRING_PROFILES_ACTIVE
                     value: prod
