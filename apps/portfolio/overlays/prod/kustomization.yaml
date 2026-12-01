@@ -9,6 +9,8 @@ resources:
 images:
   - name: yw7148/portfolio
     newTag: 0.0.4
+  - name: yw7148/gateway-server
+    newTag: latest
 
 patches:
   - target:
@@ -19,6 +21,8 @@ patches:
       kind: Deployment
       metadata:
         name: portfolio
+        annotations:
+          argocd.argoproj.io/sync-wave: "3"
       spec:
         template:
           spec:
@@ -35,3 +39,5 @@ patches:
                     value: prod
                   - name: SPRING_PROFILES_ACTIVE
                     value: prod
+                  - name: PORTFOLIO_ADMIN_TRUST_GATEWAY_IDENTITY
+                    value: "true"
