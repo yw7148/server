@@ -6,6 +6,7 @@ metadata:
     app.kubernetes.io/name: portfolio
     app.kubernetes.io/part-of: youngwon-platform
 spec:
+  type: ClusterIP
   selector:
     app.kubernetes.io/name: portfolio
   ports:

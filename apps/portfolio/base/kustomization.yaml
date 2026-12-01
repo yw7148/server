@@ -5,4 +5,7 @@ resources:
   - externalsecret.yaml
   - deployment.yaml
   - service.yaml
+  - gateway-deployment.yaml
+  - gateway-service.yaml
   - ingress.yaml
+  - network-policy.yaml

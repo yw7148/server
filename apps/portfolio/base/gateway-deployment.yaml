@@ -1,0 +1,50 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: portfolio-gateway
+  labels:
+    app.kubernetes.io/name: portfolio-gateway
+    app.kubernetes.io/part-of: youngwon-platform
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: portfolio-gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: portfolio-gateway
+        app.kubernetes.io/part-of: youngwon-platform
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: gateway
+          image: yw7148/gateway-server:latest
+          env:
+            - name: GATEWAY_BIND_ADDRESS
+              value: 0.0.0.0
+            - name: PORTFOLIO_BASE_URL
+              value: http://portfolio
+            - name: AUTH_ISSUER_URI
+              valueFrom:
+                configMapKeyRef:
+                  name: portfolio-gateway-auth
+                  key: AUTH_ISSUER_URI
+            - name: AUTH_JWK_SET_URI
+              valueFrom:
+                configMapKeyRef:
+                  name: portfolio-gateway-auth
+                  key: AUTH_JWK_SET_URI
+                  optional: true
+          ports:
+            - name: http
+              containerPort: 8081
+          readinessProbe:
+            tcpSocket:
+              port: http
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi

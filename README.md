@@ -85,11 +85,16 @@ kubectl apply -k bootstrap/home-mgmt/root-app
 
 - base manifests: `apps/portfolio/base/`
 - production overlay: `apps/portfolio/overlays/prod/`
-- prod ingress host/path: `portfolio-api.youngwon.me/api`
+- `portfolio-api.youngwon.me`의 `/api`와 `/admin-api`는 `portfolio-gateway`로 라우팅합니다.
+- 백엔드 서비스 `portfolio`는 `ClusterIP`로 유지하고, `NetworkPolicy`는 같은 namespace의 `portfolio-gateway` Pod에서 오는 TCP 9001 연결을 허용합니다.
 - frontend host: `portfolio.youngwon.me` (Vercel 유지)
 - 기본 태그 승격 workflow: `.github/workflows/promote-portfolio-image.yml`
 - 런타임 secret source: OCI Vault -> External Secrets Operator -> Kubernetes Secret `portfolio-server-env`
 - `ClusterSecretStore` 값은 공개 repo에 고정하지 않고 `scripts/apply-oci-secret-store.sh`에서 환경변수로 렌더링한다.
+
+전환 전에 `portfolio` namespace의 `portfolio-gateway-auth` ConfigMap에 인증 서버의 실제 `AUTH_ISSUER_URI`를 설정합니다. JWKS 주소가 `${AUTH_ISSUER_URI}/oauth2/jwks`와 다르면 `AUTH_JWK_SET_URI`도 설정합니다. 운영 오버레이에서 배포할 `yw7148/gateway-server` 이미지 태그를 지정합니다.
+
+Argo CD는 Gateway가 준비된 뒤 Ingress, NetworkPolicy, 백엔드 Deployment 순으로 동기화합니다. 이때 백엔드에서 `PORTFOLIO_ADMIN_TRUST_GATEWAY_IDENTITY=true`를 활성화합니다. 일반 Pod에서 백엔드 서비스와 Pod IP로 직접 연결할 수 없고, Gateway Pod에서 백엔드 서비스에 연결할 수 있는지 확인합니다. 공개 Ingress의 관리자 조회는 토큰 없이 `401`, 관리자 권한 없는 토큰으로 `403`, 유효한 관리자 토큰으로 `200`을 반환해야 합니다. Gateway Pod 라벨을 지정할 수 있는 권한은 배포 주체로 제한합니다.
 
 ## Multi-Service Structure
 
