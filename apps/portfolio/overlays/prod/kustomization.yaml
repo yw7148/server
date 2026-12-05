@@ -8,7 +8,16 @@ resources:
 
 images:
   - name: yw7148/portfolio
-    newTag: 0.0.4
+    newTag: 0.0.6
+  - name: ghcr.io/yw7148/gateway-server
+    newTag: 0.0.2
+
+configMapGenerator:
+  - name: portfolio-gateway-auth
+    literals:
+      - AUTH_ISSUER_URI=https://auth.youngwon.me
+      - AUTH_JWK_SET_URI=https://auth.youngwon.me/oauth2/jwks
+      - AUTH_API_AUDIENCE=portfolio-api
 
 patches:
   - target:
@@ -19,7 +28,12 @@ patches:
       kind: Deployment
       metadata:
         name: portfolio
+        annotations:
+          argocd.argoproj.io/sync-wave: "3"
       spec:
+        strategy:
+          type: Recreate
+          rollingUpdate: null
         template:
           spec:
             dnsConfig:
