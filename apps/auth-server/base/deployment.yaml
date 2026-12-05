@@ -1,0 +1,118 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: auth-server
+  labels:
+    app.kubernetes.io/name: auth-server
+    app.kubernetes.io/part-of: youngwon-platform
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: auth-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: auth-server
+        app.kubernetes.io/part-of: youngwon-platform
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: ghcr-credentials
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: auth-server
+          image: ghcr.io/yw7148/youngwon-auth-server:0.0.1
+          ports:
+            - name: http
+              containerPort: 9000
+          env:
+            - name: SERVER_PORT
+              value: "9000"
+            - name: SERVER_FORWARD_HEADERS_STRATEGY
+              value: native
+            - name: AUTH_ISSUER_URI
+              value: https://auth.youngwon.me
+            - name: AUTH_API_AUDIENCE
+              value: portfolio-api
+            - name: AUTH_CLIENT_ID
+              value: portfolio-admin
+            - name: AUTH_CLIENT_REDIRECT_URI
+              value: https://youngwon.me/admin/auth/callback
+            - name: AUTH_USER_CLIENT_ID
+              value: portfolio-user
+            - name: AUTH_USER_CLIENT_REDIRECT_URI
+              value: https://youngwon.me/account/auth/callback
+            - name: AUTH_SIGNING_KEY_LOCATION
+              value: file:/run/auth/signing.p12
+            - name: AUTH_SIGNING_KEY_ALIAS
+              value: auth-signing
+            - name: AUTH_ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: auth-server-env
+                  key: AUTH_ADMIN_USERNAME
+            - name: AUTH_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: auth-server-env
+                  key: AUTH_ADMIN_PASSWORD
+            - name: AUTH_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: auth-server-env
+                  key: AUTH_CLIENT_SECRET
+            - name: AUTH_USER_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: auth-server-env
+                  key: AUTH_USER_CLIENT_SECRET
+            - name: GOOGLE_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: auth-server-env
+                  key: GOOGLE_CLIENT_ID
+            - name: GOOGLE_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: auth-server-env
+                  key: GOOGLE_CLIENT_SECRET
+            - name: AUTH_SIGNING_KEY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: auth-server-env
+                  key: AUTH_SIGNING_KEY_PASSWORD
+          volumeMounts:
+            - name: signing
+              mountPath: /run/auth
+              readOnly: true
+          startupProbe:
+            httpGet:
+              path: /.well-known/openid-configuration
+              port: http
+            failureThreshold: 30
+            periodSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /.well-known/openid-configuration
+              port: http
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+      volumes:
+        - name: signing
+          secret:
+            secretName: auth-server-env
+            defaultMode: 0440
+            items:
+              - key: signing.p12
+                path: signing.p12
