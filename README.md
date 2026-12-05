@@ -94,7 +94,7 @@ kubectl apply -k bootstrap/home-mgmt/root-app
 
 운영 오버레이의 `portfolio-gateway-auth` ConfigMap에서 issuer, JWKS 주소, audience를 지정합니다. Gateway는 GHCR의 비공개 이미지를 사용하므로 OCI Vault의 `youngwon-ghcr-dockerconfigjson` secret을 먼저 구성합니다. 운영 오버레이에는 검증할 이미지 태그를 명시합니다.
 
-Argo CD는 Gateway가 준비된 뒤 Ingress, NetworkPolicy, 백엔드 Deployment 순으로 동기화합니다. 이때 백엔드에서 `PORTFOLIO_ADMIN_TRUST_GATEWAY_IDENTITY=true`를 활성화합니다. 일반 Pod에서 백엔드 서비스와 Pod IP로 직접 연결할 수 없고, Gateway Pod에서 백엔드 서비스에 연결할 수 있는지 확인합니다. 공개 Ingress의 관리자 조회는 토큰 없이 `401`, 관리자 권한 없는 토큰으로 `403`, 유효한 관리자 토큰으로 `200`을 반환해야 합니다. Gateway Pod 라벨을 지정할 수 있는 권한은 배포 주체로 제한합니다.
+Argo CD는 Gateway가 준비된 뒤 Ingress, NetworkPolicy, 백엔드 Deployment 순으로 동기화합니다. 일반 Pod에서 백엔드 서비스와 Pod IP로 직접 연결할 수 없고, Gateway Pod에서 백엔드 서비스에 연결할 수 있는지 확인합니다. 공개 Ingress의 관리자 조회는 토큰 없이 `401`, 관리자 권한 없는 토큰으로 `403`, 유효한 관리자 토큰으로 `200`을 반환해야 합니다. Gateway Pod 라벨을 지정할 수 있는 권한은 배포 주체로 제한합니다.
 
 포트폴리오 0.0.5 릴리스는 문의 본문 컬럼의 CLOB 마이그레이션을 포함합니다. 배포 중 이전 버전의 쓰기가 마이그레이션과 겹치지 않도록 백엔드 Deployment를 `Recreate`로 전환합니다.
 

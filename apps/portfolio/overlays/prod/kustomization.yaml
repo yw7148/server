@@ -8,9 +8,9 @@ resources:
 
 images:
   - name: yw7148/portfolio
-    newTag: 0.0.5
+    newTag: 0.0.6
   - name: ghcr.io/yw7148/gateway-server
-    newTag: 0.0.1
+    newTag: 0.0.2
 
 configMapGenerator:
   - name: portfolio-gateway-auth
@@ -49,5 +49,3 @@ patches:
                     value: prod
                   - name: SPRING_PROFILES_ACTIVE
                     value: prod
-                  - name: PORTFOLIO_ADMIN_TRUST_GATEWAY_IDENTITY
-                    value: "true"
