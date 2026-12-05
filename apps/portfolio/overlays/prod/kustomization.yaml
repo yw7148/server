@@ -31,6 +31,9 @@ patches:
         annotations:
           argocd.argoproj.io/sync-wave: "3"
       spec:
+        strategy:
+          type: Recreate
+          rollingUpdate: null
         template:
           spec:
             dnsConfig:
