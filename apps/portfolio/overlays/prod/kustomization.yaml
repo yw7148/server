@@ -8,9 +8,16 @@ resources:
 
 images:
   - name: yw7148/portfolio
-    newTag: 0.0.4
-  - name: yw7148/gateway-server
-    newTag: latest
+    newTag: 0.0.5
+  - name: ghcr.io/yw7148/gateway-server
+    newTag: 0.0.1
+
+configMapGenerator:
+  - name: portfolio-gateway-auth
+    literals:
+      - AUTH_ISSUER_URI=https://auth.youngwon.me
+      - AUTH_JWK_SET_URI=https://auth.youngwon.me/oauth2/jwks
+      - AUTH_API_AUDIENCE=portfolio-api
 
 patches:
   - target:

@@ -17,9 +17,11 @@ spec:
         app.kubernetes.io/part-of: youngwon-platform
     spec:
       automountServiceAccountToken: false
+      imagePullSecrets:
+        - name: ghcr-credentials
       containers:
         - name: gateway
-          image: yw7148/gateway-server:latest
+          image: ghcr.io/yw7148/gateway-server:0.0.1
           env:
             - name: GATEWAY_BIND_ADDRESS
               value: 0.0.0.0
@@ -35,7 +37,11 @@ spec:
                 configMapKeyRef:
                   name: portfolio-gateway-auth
                   key: AUTH_JWK_SET_URI
-                  optional: true
+            - name: AUTH_API_AUDIENCE
+              valueFrom:
+                configMapKeyRef:
+                  name: portfolio-gateway-auth
+                  key: AUTH_API_AUDIENCE
           ports:
             - name: http
               containerPort: 8081
