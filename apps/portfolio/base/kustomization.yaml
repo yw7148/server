@@ -6,7 +6,6 @@ resources:
   - deployment.yaml
   - service.yaml
   - gateway-deployment.yaml
-  - gateway-registry-secret.yaml
   - gateway-service.yaml
   - ingress.yaml
   - network-policy.yaml

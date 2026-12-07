@@ -92,7 +92,7 @@ kubectl apply -k bootstrap/home-mgmt/root-app
 - 런타임 secret source: OCI Vault -> External Secrets Operator -> Kubernetes Secret `portfolio-server-env`
 - `ClusterSecretStore` 값은 공개 repo에 고정하지 않고 `scripts/apply-oci-secret-store.sh`에서 환경변수로 렌더링한다.
 
-운영 오버레이의 `portfolio-gateway-auth` ConfigMap에서 issuer, JWKS 주소, audience를 지정합니다. Gateway는 GHCR의 비공개 이미지를 사용하므로 OCI Vault의 `youngwon-ghcr-dockerconfigjson` secret을 먼저 구성합니다. 운영 오버레이에는 검증할 이미지 태그를 명시합니다.
+운영 오버레이의 `portfolio-gateway-auth` ConfigMap에서 issuer, JWKS 주소, audience를 지정합니다. Gateway는 Docker Hub의 공개 이미지 `yw7148/gateway-server`를 사용합니다. 운영 오버레이에는 검증할 이미지 태그를 명시합니다.
 
 Argo CD는 Gateway가 준비된 뒤 Ingress, NetworkPolicy, 백엔드 Deployment 순으로 동기화합니다. 일반 Pod에서 백엔드 서비스와 Pod IP로 직접 연결할 수 없고, Gateway Pod에서 백엔드 서비스에 연결할 수 있는지 확인합니다. 공개 Ingress의 관리자 조회는 토큰 없이 `401`, 관리자 권한 없는 토큰으로 `403`, 유효한 관리자 토큰으로 `200`을 반환해야 합니다. Gateway Pod 라벨을 지정할 수 있는 권한은 배포 주체로 제한합니다.
 
