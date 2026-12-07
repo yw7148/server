@@ -28,7 +28,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: auth-server
-          image: ghcr.io/yw7148/youngwon-auth-server:0.0.1
+          image: ghcr.io/yw7148/youngwon-auth-server:0.0.2
           ports:
             - name: http
               containerPort: 9000
@@ -53,16 +53,21 @@ spec:
               value: file:/run/auth/signing.p12
             - name: AUTH_SIGNING_KEY_ALIAS
               value: auth-signing
-            - name: AUTH_ADMIN_USERNAME
+            - name: AUTH_DB_URL
               valueFrom:
                 secretKeyRef:
                   name: auth-server-env
-                  key: AUTH_ADMIN_USERNAME
-            - name: AUTH_ADMIN_PASSWORD
+                  key: AUTH_DB_URL
+            - name: AUTH_DB_USER
               valueFrom:
                 secretKeyRef:
                   name: auth-server-env
-                  key: AUTH_ADMIN_PASSWORD
+                  key: AUTH_DB_USER
+            - name: AUTH_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: auth-server-env
+                  key: AUTH_DB_PASSWORD
             - name: AUTH_CLIENT_SECRET
               valueFrom:
                 secretKeyRef:
