@@ -51,6 +51,10 @@ spec:
               value: file:/run/auth/signing.p12
             - name: AUTH_SIGNING_KEY_ALIAS
               value: auth-signing
+            - name: SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE
+              value: "5"
+            - name: SPRING_DATASOURCE_HIKARI_MINIMUM_IDLE
+              value: "1"
             - name: AUTH_DB_URL
               valueFrom:
                 secretKeyRef:
