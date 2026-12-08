@@ -11,6 +11,7 @@ The OCI Vault supplies the following secret names through External Secrets Opera
 | Vault secret | Purpose |
 | --- | --- |
 | `auth-server-db-url` | JDBC TLS URL for the dedicated Auth Server schema |
+| `auth-server-admin-google-sub` | Stable Google subject of the configured administrator, taken from the verified production account |
 | `auth-server-db-user` | Dedicated Oracle schema user `AUTH_SERVER` |
 | `auth-server-db-password` | Password for the dedicated Oracle schema user |
 | `auth-server-admin-client-secret` | Portfolio administrator client secret |
@@ -25,7 +26,7 @@ in the portfolio Vercel project. Keep signing keys and Google credentials on the
 Auth Server. The Auth Server runs one replica because its current authorization
 and session state are in memory.
 
-Provision `AUTH_SERVER` in the existing Autonomous Database using the Terraform repository before deploying the DB-backed Auth Server. Flyway creates the user and role tables on startup. After the first Google login, a database administrator assigns the initial `ADMIN` role to the verified Google subject.
+Provision `AUTH_SERVER` in the existing Autonomous Database using the Terraform repository before deploying the DB-backed Auth Server. Flyway creates the user and role tables on startup. The Auth Server grants the configured subject the `ADMIN` role on verified Google login. To remove the fixed assignment, update the Vault value and roll out the configuration before revoking the old DB role. The Oracle connection pool is limited to five connections with one idle connection to leave capacity for DB administration.
 
 Before enabling the Gateway ingress switch, verify TLS and the issuer's
 discovery and JWKS endpoints, then test the administrator and regular user
