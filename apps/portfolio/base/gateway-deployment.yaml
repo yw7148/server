@@ -17,11 +17,9 @@ spec:
         app.kubernetes.io/part-of: youngwon-platform
     spec:
       automountServiceAccountToken: false
-      imagePullSecrets:
-        - name: ghcr-credentials
       containers:
         - name: gateway
-          image: ghcr.io/yw7148/gateway-server:0.0.2
+          image: yw7148/gateway-server:0.0.3
           env:
             - name: GATEWAY_BIND_ADDRESS
               value: 0.0.0.0
