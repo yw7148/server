@@ -9,6 +9,7 @@ resources:
 images:
   - name: yw7148/youngwon-auth-server
     newTag: 0.0.5
+    digest: sha256:f324b7b3618da29137a30d99f28bbec5fba18ae2e266e88078e8bcee36ad1cd8
 
 patches:
   - target:
