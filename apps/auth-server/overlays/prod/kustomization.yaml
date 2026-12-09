@@ -5,3 +5,33 @@ namespace: auth-server
 
 resources:
   - ../../base
+
+images:
+  - name: yw7148/youngwon-auth-server
+    newTag: 0.0.5
+
+patches:
+  - target:
+      kind: Deployment
+      name: auth-server
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: auth-server
+      spec:
+        template:
+          spec:
+            containers:
+              - name: auth-server
+                env:
+                  - name: AUTH_DEVHUB_ENABLED
+                    value: "true"
+                  - name: AUTH_DEVHUB_CLIENT_ID
+                    value: devhub-web
+                  - name: AUTH_DEVHUB_CLIENT_REDIRECT_URI
+                    value: https://devhub.youngwon.me/auth/callback
+                  - name: AUTH_DEVHUB_ORIGIN
+                    value: https://devhub.youngwon.me
+                  - name: AUTH_DEVHUB_API_AUDIENCE
+                    value: devhub-api

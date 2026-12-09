@@ -1,0 +1,15 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: portfolio
+resources:
+  - deployment.yaml
+  - externalsecret.yaml
+  - service.yaml
+  - ingress.yaml
+configMapGenerator:
+  - name: devhub-gateway-nginx
+    files:
+      - nginx.conf
+images:
+  - name: yw7148/gateway-server
+    newTag: 0.0.4

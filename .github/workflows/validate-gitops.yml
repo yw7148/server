@@ -30,3 +30,7 @@ jobs:
           kustomize build clusters/oci-prod >/dev/null
           kustomize build apps/portfolio/overlays/prod >/dev/null
           kustomize build apps/auth-server/overlays/prod >/dev/null
+          kustomize build apps/devhub-bridge/overlays/prod >/dev/null
+          kustomize build apps/devhub-gateway/overlays/prod >/dev/null
+      - name: Test the private Devhub bridge with disposable credentials
+        run: scripts/test-devhub-bridge.sh
