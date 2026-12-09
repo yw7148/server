@@ -1,0 +1,17 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: devhub-bridge-prod
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: devhub-bridge
+  source:
+    repoURL: https://github.com/yw7148/server.git
+    targetRevision: HEAD
+    path: apps/devhub-bridge/overlays/prod
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: devhub
+  # Manual sync: provision TLS, verify the private path, then promote Devhub.

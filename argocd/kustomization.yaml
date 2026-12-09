@@ -7,3 +7,6 @@ resources:
   - applications/oci-external-secrets-operator.yaml
   - applications/portfolio-prod.yaml
   - applications/auth-server-prod.yaml
+  - projects/devhub-bridge.yaml
+  - applications/devhub-bridge-prod.yaml
+  - applications/devhub-gateway-prod.yaml
