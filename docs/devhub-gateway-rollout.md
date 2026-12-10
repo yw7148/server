@@ -1,6 +1,6 @@
 # Devhub 운영 연결 — 승인 전 검증 및 승격 순서
 
-> **역사적 OCI/홈 mTLS bridge 기록 — 현재 30881/OCI bridge 절차 실행 금지.** 최신 운영 경로 및 gate는 [홈 Cloudflare Tunnel runbook](devhub-home-tunnel-rollout.md)을 따른다. Docker Hub pull helper만 계속 사용한다. 기존 자원은 별도 정리 승인까지 보존한다.
+> **역사적 OCI/홈 mTLS bridge 기록 — 현재 30881/OCI bridge 절차 실행 금지.** 최신 운영 경로 및 gate는 [홈 Cloudflare Tunnel runbook](devhub-home-tunnel-rollout.md)을 따른다. Docker Hub pull helper만 계속 사용한다. 구 선언과 전용 도구는 제거되었으며, 당시의 상세 실행 명령은 [승격 직후 Git 기록](https://github.com/yw7148/server/blob/e4802b65877b0672ca90b1eaa78aefa8a5ec6a8e/docs/devhub-gateway-rollout.md)에서만 열람한다. 아래 내용은 당시의 관측 기록이며 실행 절차가 아니다.
 
 ## 연결 및 보안 계약
 
@@ -63,32 +63,9 @@ devhub.youngwon.me (Vercel SPA; frontend 담당)
 - `scripts/devhub-bridge-guard.nft`는 dedicated inet table을 사용해 local destination의 TCP 30881만 prerouting priority -150에서 검사(기존 kube-proxy dstnat -100 이전). **tailscale0 + OCI control source /32 + 홈 Tailnet destination**만 accept, 다른 ingress 및 host-local OUTPUT은 drop; 기존 30880, 다른 포트와 non-local forwarding에는 규칙 없음. Accept는 이후 기존 UFW/k3s filter를 우회하지 않는다. 기존 방화벽 테이블 flush/reload나 포트 전역 허용은 하지 않는다. 현재 Tailnet grant는 all-to-all이므로 allow rule 추가만으로 제한되지 않으며, 범용 grant를 고치면 기존 SSH/서비스를 끊을 수 있어 별도 사용자 검토 전에는 수정하지 않는다. 실제 30881 보안 경계는 이 host guard 및 mTLS/NetworkPolicy의 실측을 요구한다.
 - Ubuntu 24.04 격리 Linux namespace에서 실제 nft/iptables-nft의 DNAT와 패킷을 사용한 `scripts/test-devhub-bridge-firewall.sh` 통과(실제 K8s/UFW/systemd는 mock, 운영 호스트에 적용하지 않음): 허용 control source 통과, 다른 Tailnet/LAN/host-local 30881 차단, 30880 양쪽 유지, guard verify/rollback 및 활성 NodePort 있을 때 rollback 거부 확인.
 
-### 홈 운영자 실행 명령
+### 당시 홈 운영자 도구 준비 기록
 
-검토한 비밀 없는 도구 세 파일을 홈의 `/home/youngwon/.local/state/devhub/rollout-tools-20261210`에 올려 로컬-원격 SHA256 일치를 확인했다. 적용 전 root preflight가 실제 기존 30880 DNAT chain/priority와 interface 및 NodePort 충돌을 확인하며 불일치 시 중단한다.
-
-```bash
-# 1. 읽기 및 커널 구문 검증만 (아직 어떤 firewall도 변경하지 않음)
-ssh -t home-server 'sudo /usr/bin/python3 /home/youngwon/.local/state/devhub/rollout-tools-20261210/devhub-bridge-firewall.py check'
-
-# 2. 검토 후 dedicated guard만 설치·활성화·검증 (30881 Service 미존재 상태에서)
-ssh -t home-server 'sudo /usr/bin/python3 /home/youngwon/.local/state/devhub/rollout-tools-20261210/devhub-bridge-firewall.py apply'
-
-# 3. Bridge sync 전후와 reboot/firewall reload 후 실제 규칙·카운터 확인
-ssh -t home-server 'sudo /usr/bin/python3 /usr/local/sbin/devhub-bridge-firewall verify'
-
-# 4. 롤백: 30881 Service와 DNAT 제거를 먼저 확인해야 하며, 활성 중에는 거부
-ssh -t home-server 'sudo /usr/bin/python3 /home/youngwon/.local/state/devhub/rollout-tools-20261210/devhub-bridge-firewall.py rollback'
-
-# 5. Docker Hub에서 해당 private package를 읽을 수 있는 전용 Read-only PAT를
-#    별도로 발급한 후 숨김 prompt에서 입력 (CI push token 재사용 금지)
-ssh -t home-server 'python3 /home/youngwon/.local/state/devhub/rollout-tools-20261210/devhub-registry-pull.py install sha256:5afc7101f2689678705e4e73d8c80db69b0691b2a0dc3d2c0042995c046b808b sha256:44a405b553ceb5531c505ae56d317e85520aec4a4225a7739faaa2cb826082cf'
-
-# 이미 승인된 pull Secret을 구성했다면 값을 출력하지 않고 실제 pull만 검증
-ssh -t home-server 'python3 /home/youngwon/.local/state/devhub/rollout-tools-20261210/devhub-registry-pull.py probe sha256:5afc7101f2689678705e4e73d8c80db69b0691b2a0dc3d2c0042995c046b808b sha256:44a405b553ceb5531c505ae56d317e85520aec4a4225a7739faaa2cb826082cf'
-```
-
-Guard apply는 root-owned 전용 파일과 systemd boot unit만 설치하며, 기존 k3s/ufw unit을 바꾸지 않는다. 기존 unit은 기동 순서를 유지하고 새 unit을 k3s 전에 로드하도록 설정한다; 다른 firewall 관리자에 의한 ruleset 초기화나 unit 실패에 대비해 재부팅/룰 reload 후 `verify` 통과 전 bridge 접근 검증을 반복한다. Guard가 없거나 actual root check가 실패하면 30881을 노출하거나 기존 규칙을 넓히지 않는다. Docker Hub helper는 후보 index/amd64 digest 인증 조회 후 `devhub/devhub-registry`만 create하고, 실제 홈 노드에서 Always pull·node --version·imageID 확인 후 자신의 일회용 Pod만 제거한다.
+전용 방화벽 파일은 staging까지만 준비했다. 당시 명령은 Git 기록에서만 열람하며 실행하지 않는다. 현재 Docker Hub pull 검증 방법은 [홈 운영 runbook](devhub-home-tunnel-rollout.md#docker-hub-pull-검증)을 따른다.
 
 ## 병합 전에 검증 가능한 항목
 
@@ -96,9 +73,9 @@ Guard apply는 root-owned 전용 파일과 systemd boot unit만 설치하며, �
 - `scripts/test-devhub-bridge.sh`: 격리된 Docker 네트워크, 가짜 backend, 일회용 CA/leaf 인증서로 실제 NGINX 설정 검증. 성공 GET/POST(모의 작업), /healthz, 인증 헤더 제거, 허용 외 경로/메서드 차단, 무인증·잘못된 client CA 차단, 잘못된 서버 이름 차단 및 client loopback 외 접근 거부. 외부 운영 API를 호출하지 않는다.
 - Devhub [#6](https://github.com/yw7148/devhub/pull/6) backend TypeScript, [#7](https://github.com/yw7148/devhub/pull/7) gateway-mode 연결(#7 7407690 기준). #7: `enableServiceLinks: false`, ClusterIP 및 default-deny sync wave -1, Deployment 기본 wave 0, gateway mode 라벨과 readiness. [Gateway #6](https://github.com/yw7148/gateway-server/pull/6) 3485d23 계약과 확인된 auth client 환경변수 사용. 이 소스 후보는 별도의 CI/통합 테스트이며 배포된 이미지가 아니다.
 
-## 단계별 승격 / 운영 gate
+## 당시 계획했던 승격 gate (폐기된 역사적 기록 — 실행 금지)
 
-**운영 사용자 승인 및 코드 병합은 충족했으나 아래 기술 gate는 별개다.** #16으로 Auth 단계만 배포됐고 두 새 Application은 manual이다. Devhub #6 main push는 변경 전에는 자동 배포였으나 현재 검증만 수행한다. 동일 tree의 candidate를 사용한 **명시적 promote**만 deploy를 갱신한다.
+**아래 단계는 이전 설계의 역사적 기록이며 현재 실행하지 않는다.** 당시 운영 사용자 승인 및 코드 병합은 충족했으나 기술 gate는 별개였다. #16으로 Auth 단계만 배포됐고 두 새 Application은 manual이다. Devhub #6 main push는 변경 전에는 자동 배포였으나 현재 검증만 수행한다. 동일 tree의 candidate를 사용한 **명시적 promote**만 deploy를 갱신한다.
 
 1. (완료) Auth/Gateway 발행, immutable digest 확인, #16 merge 및 Auth readiness/Portfolio 회귀 확인. Auth의 devhub client는 in-memory 등록(이번 변경에 DB migration 없음); Auth 회귀 실패 시 이전 GitOps 이미지/환경변수로 함께 되돌리고 Argo 자동 sync/HTTPS/JWKS/기존 Portfolio 상태를 재검증한다.
 2. (완료) 전용 PKI/secret 준비. OCI Vault remote keys `devhub-owner-subject`, `devhub-gateway-client-cert`, `devhub-gateway-client-key`, `devhub-bridge-server-ca`는 Terraform #4 및 operator의 기존 seed → import plan/apply 경로로 준비했다. owner subject는 검증된 실제 owner의 값만 사용했고 client cert/key는 해당 Gateway에만 발급했다. 홈 `devhub-bridge-tls` 준비 완료; 기존 `credentials.gateway`는 변경하지 않는다. Secret/개인키를 로그·PR·채팅에 출력하지 않고 CA 개인키는 배포하지 않는다. 인증서 만료/갱신 시 NGINX가 새 인증서를 읽도록 승인된 재시작 계획을 수립한다.
