@@ -33,3 +33,13 @@
 
 - Tunnel account Free Plan, dedicated remote tunnel 생성 성공, catchall 404 조회 및 connector token 홈 Secret 생성 완료. Owner seed 파일의 기존 검증값을 홈 전용 Secret로 직접 주입했으나 값은 출력하지 않았다.
 - 30881 guard는 적용하지 않았고 legacy 30880 운영 경로 및 공유 OCI 리소스는 유지한다. 프론트 HTTPS /, /workspace, /auth/callback은 200; API DNS는 아직 없음.
+
+## 실제 승격 및 공개 edge 검증 (2026-12-10 KST)
+
+- server [#20](https://github.com/yw7148/server/pull/20) f786a2b 병합 및 CI 성공. Home devhub-home-prod 수동 sync Synced/Healthy, Gateway와 cloudflared 각 1/1 Ready; 실제 imageID는 선언 digest와 일치. 전용 tunnel healthy/4 connections. 전환 전 catch-all 404와 API DNS 없음 확인.
+- 홈 devhub-registry type kubernetes.io/dockerconfigjson 확인 및 별도 read-only 자격으로 후보 Always pull/Node v24.24.0/imageID 일치, 일회용 Pod 정리 완료.
+- 실제 홈 독립 target 테스트: Gateway Pod → target 200, cloudflared-label Job/일반 Job → target 차단; cloudflared-label Job → Gateway summary 200, 일반 Job → Gateway 차단. 실제 Gateway 무토큰/invalid POST 401, 정확한 CORS 200, 다른 origin 403. 동일 immutable Gateway image의 격리 synthetic signed JWT 및 mock upstream에서 무토큰·wrong audience/issuer/expiry/invalid 401, non-owner 403 및 upstream counter 불변, owner GET/POST 200과 Authorization/X-User-Id 제거 확인; 실제 사용자 토큰을 대신 사용하지 않음.
+- Fresh SQLite backup 및 restore integrity ok, 직전 running=0 확인 후 Devhub [promote run 48462850890](https://github.com/yw7148/devhub/actions/runs/48462850890) 성공. Deploy/Argo 62e1e9bc8d456c0597ae30a29efca5c72456e89d Synced/Healthy, web/Hermes 2/2 Ready, 실제 web imageID 승인 Docker Hub digest 일치. 기존 두 PVC UID 및 Bound 유지; tasks/messages/running=1/4/0, legacy devhub-owner.service inactive/disabled.
+- 최종 실제 backend ClusterIP:8080, 기존 30880 connection refused, default deny + devhub-from-home-gateway 정책만 backend를 선택. Gateway → 실제 /healthz 200, ordinary/cloudflared-label Jobs → 실제 ClusterIP 및 Pod IP:8080 차단, cloudflared-label Job → Gateway summary 200/무토큰 POST 401, ordinary → Gateway 차단. 일회용 Job/Pod/정책 정리 완료.
+- 그 후 dedicated tunnel configuration은 devhub-api.youngwon.me 한 hostname만 home Gateway Service 및 fallback 404로 변경하고 proxied CNAME을 생성했다. 양 권위 NS 및 public resolver 응답 정상, 양 Cloudflare edge HTTPS/TLS 0 summary 200, 실제 tasks GET/POST 무토큰/invalid 401, allowed CORS 200/정확한 ACAO, other origin 403, 허용 외 route 비공개, CF-Cache-Status DYNAMIC. 기존 Auth discovery/JWKS 200, Portfolio 관리자 무토큰 401, Portfolio ko/en·Blog·Devhub frontend 200 유지. 로컬 DNS resolver의 기존 NXDOMAIN negative cache는 독립 public DNS/edge 실측과 구분한다.
+- 실제 owner Google 로그인, 새 Hermes 작업 및 UI 공개 링크는 frontend 담당/사용자 승인된 E2E에서 별도 확인한다. 이 작업에서는 실제 owner 작업을 생성하지 않았다. OCI bridge/gateway Application은 manual OutOfSync/Missing으로 보존하며 실제 사용하지 않는다; 기존 OCI ESO/PKI/Vault와 관련 manifest 정리는 안정화 후 별도 범위에서 종속성/rollback을 확인하고 승인받는다.
