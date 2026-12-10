@@ -8,5 +8,5 @@ resources:
   - network-policy.yaml
 images:
   - name: yw7148/gateway-server
-    newTag: 0.0.4
-    digest: sha256:4a86706ecff5cc82be7c298ee0cedbe7e98945b8f7a3a7a5d7d3f974652ea6a9
+    newTag: 0.0.5
+    digest: sha256:c6a7053853d42709a260a2aa1e08d0250238b4fc1a5f0f5189a42fa7a81c8260

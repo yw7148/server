@@ -1,6 +1,6 @@
 # Devhub 홈 단일 클러스터 운영 경로 (활성 계획)
 
-2026-12-10 홈 단일 클러스터 경로를 운영 승격했다. 이전 OCI-to-home mTLS bridge / 30881 설계는 폐기되었고, 구 전용 GitOps 선언·테스트·방화벽 staging 도구는 정리 대상이다. OCI Auth의 devhub-web, 홈 Gateway/Tunnel, owner identity, Docker Hub, Hermes/PVC·백업 및 공유 OCI 리소스는 계속 사용한다.
+2026-12-10 홈 단일 클러스터 경로를 운영 승격했다. 이전 OCI-to-home mTLS bridge / 30881 설계는 폐기되었고, 구 전용 GitOps 선언·테스트·방화벽 staging 도구는 정리 대상이다. OCI Auth의 devhub-web, 홈 Gateway/Tunnel, 중앙 관리자 역할, Docker Hub, Hermes/PVC·백업 및 공유 OCI 리소스는 계속 사용한다.
 
     devhub.youngwon.me (Vercel) → auth.youngwon.me (기존 OCI Auth, devhub-web PKCE)
                                 → devhub-api.youngwon.me (Cloudflare HTTPS)
@@ -14,11 +14,11 @@
 
       {"config":{"ingress":[{"hostname":"devhub-api.youngwon.me","service":"http://devhub-home-gateway.devhub.svc.cluster.local:80","originRequest":{"httpHostHeader":"devhub-api.youngwon.me"}},{"service":"http_status:404"}]}}
 
-- 홈 Secret devhub-tunnel-token의 token은 전용 tunnel connector credential만, devhub-home-gateway-owner는 사용자 확정 owner subject만. 값은 Git/로그에 넣지 않는다. Cloudflare account-management credential은 Pod에 주입하지 않는다. Docker Hub 읽기 전용 devhub-registry는 CI push credential과 분리한다.
+- 홈 Secret devhub-tunnel-token의 token은 전용 tunnel connector credential만, 기존 devhub-home-gateway-owner는 0.0.5부터 사용하지 않는다(rollback 대비 Secret 값은 삭제하지 않음). 값은 Git/로그에 넣지 않는다. Cloudflare account-management credential은 Pod에 주입하지 않는다. Docker Hub 읽기 전용 devhub-registry는 CI push credential과 분리한다.
 - 앱 devhub-home-prod는 수동 sync, namespace devhub. Gateway 및 cloudflared 모두 nonroot, service account token 없음, digest 고정. Gateway는 내부 ClusterIP만, cloudflared는 외부 inbound service/NodePort/Ingress 없음. OCI Auth 및 Portfolio는 그대로 유지한다.
 - Backend의 gateway-mode 라벨(app=devhub, devhub.youngwon.me/auth-mode=gateway)에는 동일 peer의 namespaceSelector devhub + Pod selector app.kubernetes.io/name=devhub-home-gateway만 TCP 8080을 허용한다. Legacy Python Pod는 이 allow 격리 선택에서 제외되어 30880이 최종 backend cutover까지 유지된다. 기존 bridge allow 정책은 실행하지 않으며 실제 live old bridge policy/Pod 부재를 확인한다.
 - Gateway ingress는 cloudflared Pod에만 TCP 8081 허용. Cloudflared egress는 Gateway, cluster DNS 및 public IPv4 outbound TCP/UDP 7844와 TCP443 prechecks만 허용하며 private/cluster/host CIDR은 제외한다. 노드 관리자/라벨 권한은 기존 신뢰 경계이며 임의 사용자 Pod 생성·label 변경 권한은 허용하지 않는다.
-- Auth/Gateway 계약은 기존 검증된 Gateway 0.0.4 digest를 유지: public GET /api/summary, owner 전용 GET/POST /api/tasks, issuer/서명/만료/audience devhub-api 및 owner subject 검사, Authorization/X-User-Id 제거, 정확한 frontend origin CORS. 다른 host/path/메서드는 전달하지 않는다. Hermes key는 Gateway/Tunnel에 주입하지 않는다.
+- Auth 0.0.6이 devhub-web access token에 현재 중앙 DB 역할을 반영하고 Gateway 0.0.5는 GET /api/summary 및 GET/POST /api/tasks 모두 ADMIN 역할을 요구한다. issuer/서명/만료/audience devhub-api 및 sub 검사, Authorization/X-User-Id 제거, 정확한 frontend origin CORS는 유지한다. 익명 GET /healthz는 데이터 없이 readiness 상태만 전달하며 다른 host/path/메서드는 전달하지 않는다. Hermes key는 Gateway/Tunnel에 주입하지 않는다.
 
 ## 당시 승격 순서 (완료된 역사적 기록, 재실행 금지)
 
