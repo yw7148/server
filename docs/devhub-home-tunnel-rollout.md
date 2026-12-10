@@ -59,3 +59,7 @@ ssh -t home-server "python3 /home/youngwon/.local/state/devhub/rollout-tools-202
 2. Gateway 공개 메모 경로 변경 PR을 병합한 커밋에서 `0.0.6` 이미지를 발행한다. CI 및 실제 홈서버 이미지 pull 검증 후, 이 overlay의 kustomization.yaml에 검증된 index digest를 고정하고 렌더 결과를 대조한 뒤에만 이 GitOps 변경을 병합한다. Portfolio Gateway 이미지는 변경하지 않는다.
 3. 홈 Gateway rollout과 healthz, 익명 공개 목록의 200 및 no-store, 관리자 경로의 무토큰 401/비관리자 403, 허용 origin CORS 및 금지 경로 차단을 확인한다. Cloudflare가 공개 목록을 캐시하지 않는지 확인한다. 기존 운영 원본은 게시하지 않는다.
 4. API·Gateway 확인 후 프론트엔드를 전환한다. 게시 취소 즉시 조회와 캐시 검증은 별도의 합성 데이터 환경에서 진행한다. 장애 시 프론트/Gateway부터 이전 버전으로 돌리고, 기존 데이터 PV는 보존한다.
+
+2026-12-11 승격 검증:
+- Devhub API [후보 run 48582602411](https://github.com/yw7148/devhub/actions/runs/48582602411) 및 [승격 run 48583026241](https://github.com/yw7148/devhub/actions/runs/48583026241) 성공. 승인 index sha256:0e1b20eeb8d6eb5ac0c29de9a03b8127d2be08bf1f503e0db71d87affa6ee95c. SQLite 온라인 백업 복원 integrity ok, 진행 작업 0, 배포 전후 기존 tasks/messages 전 행 동일 및 두 PVC UID/Bound 보존, 새 notes/publications 비어 있음.
+- Gateway [tag run 48583458692](https://github.com/yw7148/gateway-server/actions/runs/48583458692) 검증·이미지 발행 성공. 승인 index sha256:935ed451f0353ee8d76d21dbd8acd68532c3e550664acd1f27d70a3d779edca5, amd64 sha256:9cb566bb9cfebf2a1c2cbfb03d7a3127c44b665ba7514b81027c9a764ddff6ba. 실제 홈의 일회용 no-PVC/no-Service Pod에서 양 승인 이미지 pull 및 격리된 합성 ADMIN/USER JWT, 작업·메모, 게시·수정·중복·취소, no-store/CORS 및 비인가 쓰기 차단 검증 성공 후 Pod 정리.
