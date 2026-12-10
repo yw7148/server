@@ -10,3 +10,5 @@ resources:
   - projects/devhub-bridge.yaml
   - applications/devhub-bridge-prod.yaml
   - applications/devhub-gateway-prod.yaml
+  - projects/devhub-home.yaml
+  - applications/devhub-home-prod.yaml
