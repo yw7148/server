@@ -20,7 +20,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: gateway
-          image: yw7148/gateway-server:0.0.4
+          image: yw7148/gateway-server:0.0.5
           securityContext:
             runAsNonRoot: true
             allowPrivilegeEscalation: false
@@ -45,17 +45,12 @@ spec:
               value: devhub-api
             - name: DEVHUB_FRONTEND_ORIGIN
               value: https://devhub.youngwon.me
-            - name: DEVHUB_OWNER_SUBJECT
-              valueFrom:
-                secretKeyRef:
-                  name: devhub-home-gateway-owner
-                  key: DEVHUB_OWNER_SUBJECT
           ports:
             - name: http
               containerPort: 8081
           readinessProbe:
             httpGet:
-              path: /api/summary
+              path: /healthz
               port: http
               httpHeaders:
                 - name: Host
