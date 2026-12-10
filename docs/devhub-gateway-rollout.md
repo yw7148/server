@@ -53,6 +53,41 @@ devhub.youngwon.me (Vercel SPA; frontend 담당)
 - Cloudflare 기존 로그인 옵션으로 비밀번호 단계 통과 후 authenticator MFA에서 멈췄다. Zone DNS 편집 권한은 MFA 이후 확인해야 하며 Devhub 두 도메인은 아직 NXDOMAIN이다.
 - GitHub 개인 계정의 private Devhub package settings, source repo 접근 상속 및 Actions 권한을 확인했다. 운영용 classic PAT는 계정 UI에 없음; 기존 홈 Secret도 미생성이다. Package를 public으로 바꾸거나 broad repo token을 재사용하지 않고 최소 read:packages 전용 자격을 구성한 후 후보 digest 실제 pull을 검증한다.
 
+## 최신 Docker Hub 후보·프론트 DNS 및 홈 방화벽 준비 (2026-12-10 KST)
+
+- Vercel team의 devhub-frontend project custom domain 소유권 verified 및 project-specific rank 1 CNAME을 확인했다. Cloudflare 활성 zone에 충돌 없이 `devhub.youngwon.me → a4b614ce566d539a.vercel-dns-017.com` DNS-only CNAME을 생성했으며 양 권위 NS와 Vercel configuredBy=CNAME/misconfigured=false를 확인했다. Vercel 인증서 발급 후 실제 HTTPS /, /workspace, /auth/callback 모두 200/TLS verify 0. API DNS는 아직 미설정이고 공개 Portfolio 링크는 API/owner E2E까지 보류한다.
+- Devhub의 GHCR 후보 및 이전 main SHA는 역사적 증거이며 **현 운영 승격에 사용하지 않는다**. 최신 private Docker Hub 후보: `docker.io/yw7148/devhub-api@sha256:5afc7101f2689678705e4e73d8c80db69b0691b2a0dc3d2c0042995c046b808b`; [candidate run 48450948266](https://github.com/yw7148/devhub/actions/runs/48450948266) attempt 1, main `c911b8e58aeadda2955991a4d5f74b22cd2dc3f0`, tree `500d219a6cf798ad35957886d77ddc0fe7b4517e`, linux/amd64 digest `sha256:44a405b553ceb5531c505ae56d317e85520aec4a4225a7739faaa2cb826082cf`. CI의 push credential과 홈 pull credential은 분리한다. 운영 홈 Secret은 아직 없으며 아래 실제 후보 digest Pod의 server dry-run만 통과했다.
+- 홈 실제 unprivileged 검사: iptables 1.8.10 **nf_tables**, nftables 1.0.9, k3s 1.34.5, `tailscale0` IPv4 100.74.36.29/32 및 OCI control 100.113.82.40으로의 route가 해당 interface/source를 사용한다. 30880은 현재 NodePort Cluster 및 Tailnet/홈 GET summary 200, 30881은 아직 미생성. Root의 실제 NAT 체인/priority 확인은 아래 `check`에서 한다. 개별 sudo 명령도 password 필요; 방화벽은 아직 적용하지 않았다.
+- `scripts/devhub-bridge-guard.nft`는 dedicated inet table을 사용해 local destination의 TCP 30881만 prerouting priority -150에서 검사(기존 kube-proxy dstnat -100 이전). **tailscale0 + OCI control source /32 + 홈 Tailnet destination**만 accept, 다른 ingress 및 host-local OUTPUT은 drop; 기존 30880, 다른 포트와 non-local forwarding에는 규칙 없음. Accept는 이후 기존 UFW/k3s filter를 우회하지 않는다. 기존 방화벽 테이블 flush/reload나 포트 전역 허용은 하지 않는다. 현재 Tailnet grant는 all-to-all이므로 allow rule 추가만으로 제한되지 않으며, 범용 grant를 고치면 기존 SSH/서비스를 끊을 수 있어 별도 사용자 검토 전에는 수정하지 않는다. 실제 30881 보안 경계는 이 host guard 및 mTLS/NetworkPolicy의 실측을 요구한다.
+- Ubuntu 24.04 격리 Linux namespace에서 실제 nft/iptables-nft의 DNAT와 패킷을 사용한 `scripts/test-devhub-bridge-firewall.sh` 통과(실제 K8s/UFW/systemd는 mock, 운영 호스트에 적용하지 않음): 허용 control source 통과, 다른 Tailnet/LAN/host-local 30881 차단, 30880 양쪽 유지, guard verify/rollback 및 활성 NodePort 있을 때 rollback 거부 확인.
+
+### 홈 운영자 실행 명령
+
+검토한 비밀 없는 도구 세 파일을 홈의 `/home/youngwon/.local/state/devhub/rollout-tools-20261210`에 올려 로컬-원격 SHA256 일치를 확인했다. 적용 전 root preflight가 실제 기존 30880 DNAT chain/priority와 interface 및 NodePort 충돌을 확인하며 불일치 시 중단한다.
+
+```bash
+# 1. 읽기 및 커널 구문 검증만 (아직 어떤 firewall도 변경하지 않음)
+ssh -t home-server 'sudo /usr/bin/python3 /home/youngwon/.local/state/devhub/rollout-tools-20261210/devhub-bridge-firewall.py check'
+
+# 2. 검토 후 dedicated guard만 설치·활성화·검증 (30881 Service 미존재 상태에서)
+ssh -t home-server 'sudo /usr/bin/python3 /home/youngwon/.local/state/devhub/rollout-tools-20261210/devhub-bridge-firewall.py apply'
+
+# 3. Bridge sync 전후와 reboot/firewall reload 후 실제 규칙·카운터 확인
+ssh -t home-server 'sudo /usr/bin/python3 /usr/local/sbin/devhub-bridge-firewall verify'
+
+# 4. 롤백: 30881 Service와 DNAT 제거를 먼저 확인해야 하며, 활성 중에는 거부
+ssh -t home-server 'sudo /usr/bin/python3 /home/youngwon/.local/state/devhub/rollout-tools-20261210/devhub-bridge-firewall.py rollback'
+
+# 5. Docker Hub에서 해당 private package를 읽을 수 있는 전용 Read-only PAT를
+#    별도로 발급한 후 숨김 prompt에서 입력 (CI push token 재사용 금지)
+ssh -t home-server 'python3 /home/youngwon/.local/state/devhub/rollout-tools-20261210/devhub-registry-pull.py install sha256:5afc7101f2689678705e4e73d8c80db69b0691b2a0dc3d2c0042995c046b808b sha256:44a405b553ceb5531c505ae56d317e85520aec4a4225a7739faaa2cb826082cf'
+
+# 이미 승인된 pull Secret을 구성했다면 값을 출력하지 않고 실제 pull만 검증
+ssh -t home-server 'python3 /home/youngwon/.local/state/devhub/rollout-tools-20261210/devhub-registry-pull.py probe sha256:5afc7101f2689678705e4e73d8c80db69b0691b2a0dc3d2c0042995c046b808b sha256:44a405b553ceb5531c505ae56d317e85520aec4a4225a7739faaa2cb826082cf'
+```
+
+Guard apply는 root-owned 전용 파일과 systemd boot unit만 설치하며, 기존 k3s/ufw unit을 바꾸지 않는다. 기존 unit은 기동 순서를 유지하고 새 unit을 k3s 전에 로드하도록 설정한다; 다른 firewall 관리자에 의한 ruleset 초기화나 unit 실패에 대비해 재부팅/룰 reload 후 `verify` 통과 전 bridge 접근 검증을 반복한다. Guard가 없거나 actual root check가 실패하면 30881을 노출하거나 기존 규칙을 넓히지 않는다. Docker Hub helper는 후보 index/amd64 digest 인증 조회 후 `devhub/devhub-registry`만 create하고, 실제 홈 노드에서 Always pull·node --version·imageID 확인 후 자신의 일회용 Pod만 제거한다.
+
 ## 병합 전에 검증 가능한 항목
 
 - 모든 overlay, Argo/bootstrap을 Kustomize render하고 기존 Portfolio render의 변경 없음 확인. 각 대상 운영 Kubernetes API로 `--dry-run=server`만 수행: home bridge 및 Argo 앱/프로젝트, OCI Gateway/ExternalSecret/Ingress 및 auth 변경의 리소스 검증. 실행 중인 Pod/Service/정책은 변경하지 않는다.
@@ -65,10 +100,10 @@ devhub.youngwon.me (Vercel SPA; frontend 담당)
 
 1. (완료) Auth/Gateway 발행, immutable digest 확인, #16 merge 및 Auth readiness/Portfolio 회귀 확인. Auth의 devhub client는 in-memory 등록(이번 변경에 DB migration 없음); Auth 회귀 실패 시 이전 GitOps 이미지/환경변수로 함께 되돌리고 Argo 자동 sync/HTTPS/JWKS/기존 Portfolio 상태를 재검증한다.
 2. (완료) 전용 PKI/secret 준비. OCI Vault remote keys `devhub-owner-subject`, `devhub-gateway-client-cert`, `devhub-gateway-client-key`, `devhub-bridge-server-ca`는 Terraform #4 및 operator의 기존 seed → import plan/apply 경로로 준비했다. owner subject는 검증된 실제 owner의 값만 사용했고 client cert/key는 해당 Gateway에만 발급했다. 홈 `devhub-bridge-tls` 준비 완료; 기존 `credentials.gateway`는 변경하지 않는다. Secret/개인키를 로그·PR·채팅에 출력하지 않고 CA 개인키는 배포하지 않는다. 인증서 만료/갱신 시 NGINX가 새 인증서를 읽도록 승인된 재시작 계획을 수립한다.
-3. 홈 `devhub-registry` (`kubernetes.io/dockerconfigjson`, GHCR `yw7148/devhub-api` private package에 대한 읽기 권한과 read:packages 전용 classic PAT) 준비. broad repo/write token을 운영 Secret로 재사용하지 않는다. 실제 홈 노드·namespace·Secret, 후보 immutable digest, imagePullPolicy Always를 사용하는 PVC/Service 없는 일회용 Pod에서 image pull 및 `node --version` 성공, imageID 확인 후 제거한다. AppProject의 NetworkPolicy 허용은 완료했다. 홈 NodePort 30881에 대한 Tailnet ACL 및 호스트 방화벽의 effective rule을 먼저 확인해 기존 포트/서비스는 유지하고 허용된 control node 경로만 열어 둔다.
-4. (코드 병합 완료) #7 → #6 head → #6 main 순서로 최종 gateway-mode 라벨, default deny 및 ClusterIP/wave -1을 포함한 tree/CI/리뷰를 검증했다. 현재 main/digest/candidate run은 위 기록과 일치하며 legacy deploy는 불변이다.
+3. 홈 `devhub-registry` (`kubernetes.io/dockerconfigjson`, **Docker Hub** `yw7148/devhub-api` private package에 대한 별도 Read-only PAT) 준비. CI push token을 운영 Secret로 재사용하지 않는다. 실제 홈 노드·namespace·Secret, 후보 immutable digest, imagePullPolicy Always를 사용하는 PVC/Service 없는 일회용 Pod에서 image pull 및 `node --version` 성공, imageID 확인 후 제거한다. AppProject의 NetworkPolicy 허용은 완료했다. 홈 NodePort 30881에 대한 Tailnet ACL 및 호스트 방화벽의 effective rule을 먼저 확인해 기존 포트/서비스는 유지하고 허용된 control node 경로만 열어 둔다.
+4. (코드 병합 완료) #7 → #6 head → #6 main 순서로 최종 gateway-mode 라벨, default deny 및 ClusterIP/wave -1을 포함한 tree/CI/리뷰를 검증했다. Docker Hub 이전 변경 후 최신 main/digest/candidate run은 위 최신 기록과 일치하며 legacy deploy는 불변이다.
 5. 모든 사설 접근 경계/credential 준비 후 홈 bridge Application을 명시적으로 sync한다. OCI Gateway Application에서는 ESO owner/client PKI Ready와 config/deployment/service를 확인하고 **공개 Ingress 없이** 실제 control node Pod의 loopback mTLS 경유 legacy `/api/summary`가 성공하는지 검증한다. 필요하면 Ingress를 제외한 selective sync를 사용한다. Backend legacy에 /healthz가 없으므로 Gateway readiness의 일시 실패는 예상되나 실제 인증서/서버 이름/경로/출발지를 검증하기 전 promote하지 않는다. 인증서 없는 요청·다른 출발지의 차단을 확인하고 legacy 30880/owner key 경로 연속성을 확인한다.
-6. 기술 gate 확인 및 maintenance window에서 SQLite 백업/진행 작업과 rollback을 재확인한 뒤 **명시적 promote** 실행: Devhub main workflow_dispatch의 operation=promote, expected_sha=`00dad157eff0bd8569fc957fb00ed0bc52729222`, candidate_run=`48343824775`, approved_digest=`sha256:47fd4f715cc7acd2122beb02609ca254f341f84d7e2a14183b7be44936fdc14d` (실행 직전 최신 main SHA/tree와 승인 digest를 다시 비교; 변경되면 다시 candidate 검증). main tree, trusted workflow run, SHA/digest 및 최신 deploy 조건 불일치 시 승격하지 않는다. CI가 동일 digest를 main SHA 태그에 연결하고 digest 고정 manifest로 deploy를 한 번 전진시킨다.
+6. 기술 gate 확인 및 maintenance window에서 SQLite 백업/진행 작업과 rollback을 재확인한 뒤 **명시적 promote** 실행: Devhub main workflow_dispatch의 operation=promote, expected_sha=`c911b8e58aeadda2955991a4d5f74b22cd2dc3f0`, candidate_run=`48450948266`, approved_digest=`sha256:5afc7101f2689678705e4e73d8c80db69b0691b2a0dc3d2c0042995c046b808b` (실행 직전 최신 main SHA/tree와 승인 digest를 다시 비교; 변경되면 다시 candidate 검증). main tree, trusted workflow run, SHA/digest 및 최신 deploy 조건 불일치 시 승격하지 않는다. CI가 동일 digest를 main SHA 태그에 연결하고 digest 고정 manifest로 deploy를 한 번 전진시킨다.
 7. Home sync 이후 실제 image digest/pull, PVC 보존, healthz, ClusterIP, 이전 30880 제거, 일반 Pod/외부 퇴로 직접 접근 차단, bridge 전용 ingress/mTLS를 검증한다. 실패하면 공개 frontend 전환 중단, deploy branch에 이전 정상 GitOps tree를 승인된 새 커밋으로 승격해 PVC를 유지하고 legacy Python/owner 경로를 재검증한다. DB 복원은 무결성 손상 확인 및 writer 중지·후속 쓰기 보존 후에만 진행한다. Gateway mode에서 NetworkPolicy를 제거하거나 서비스 키를 사용자에게 제공하는 방식으로 복구하지 않는다.
 8. OCI Gateway Application 전체 sync, control placement, 양 container readiness, mTLS /healthz, owner/PKI를 확인한다. Cloudflare에서 devhub-api.youngwon.me를 실제 기존 OCI ingress origin에 연결하고 cert-manager Ready/public hostname TLS 검증. No token → 401, 해당 audience 아닌 token/non-owner → 401/403, 검증된 owner → 200; CORS 허용/차단 및 허용 외 경로/메서드 차단, Portfolio 기존 인증 흐름 회귀 확인. frontend의 실제 custom domain DNS, API 주소 및 redirect URI 일치 검증 후 공개 링크를 전환한다. 실제 사용자 로그인이 필요한 owner/non-owner 토큰 확인 및 Hermes 작업은 별도 승인 받은 최소 작업만 수행한다.
 9. 운영 mTLS source 보존, effective ACL/방화벽, 실제 private image pull, DNS/TLS, 실제 로그인 owner 판별 및 end-to-end 작업은 현재 미검증이며 이 단계의 성공을 주장하지 않는다.
