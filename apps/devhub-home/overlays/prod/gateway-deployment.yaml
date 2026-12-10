@@ -1,0 +1,69 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devhub-home-gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: devhub-home-gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: devhub-home-gateway
+        app.kubernetes.io/part-of: youngwon-platform
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: yw7148/gateway-server:0.0.4
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: GATEWAY_BIND_ADDRESS
+              value: 0.0.0.0
+            - name: PORTFOLIO_BASE_URL
+              value: http://127.0.0.1:1
+            - name: AUTH_ISSUER_URI
+              value: https://auth.youngwon.me
+            - name: AUTH_JWK_SET_URI
+              value: https://auth.youngwon.me/oauth2/jwks
+            - name: AUTH_API_AUDIENCE
+              value: portfolio-api
+            - name: DEVHUB_HOST
+              value: devhub-api.youngwon.me
+            - name: DEVHUB_BASE_URL
+              value: http://devhub.devhub.svc.cluster.local:8080
+            - name: DEVHUB_API_AUDIENCE
+              value: devhub-api
+            - name: DEVHUB_FRONTEND_ORIGIN
+              value: https://devhub.youngwon.me
+            - name: DEVHUB_OWNER_SUBJECT
+              valueFrom:
+                secretKeyRef:
+                  name: devhub-home-gateway-owner
+                  key: DEVHUB_OWNER_SUBJECT
+          ports:
+            - name: http
+              containerPort: 8081
+          readinessProbe:
+            httpGet:
+              path: /api/summary
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: devhub-api.youngwon.me
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi

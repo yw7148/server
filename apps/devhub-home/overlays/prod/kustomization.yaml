@@ -1,0 +1,12 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: devhub
+resources:
+  - gateway-deployment.yaml
+  - gateway-service.yaml
+  - cloudflared-deployment.yaml
+  - network-policy.yaml
+images:
+  - name: yw7148/gateway-server
+    newTag: 0.0.4
+    digest: sha256:4a86706ecff5cc82be7c298ee0cedbe7e98945b8f7a3a7a5d7d3f974652ea6a9

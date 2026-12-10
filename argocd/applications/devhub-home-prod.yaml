@@ -1,0 +1,17 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: devhub-home-prod
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  project: devhub-home
+  source:
+    repoURL: https://github.com/yw7148/server.git
+    targetRevision: HEAD
+    path: apps/devhub-home/overlays/prod
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: devhub
+  # Manual sync; tunnel route/DNS must remain closed until backend cutover checks.

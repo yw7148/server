@@ -1,5 +1,7 @@
 # Devhub 운영 연결 — 승인 전 검증 및 승격 순서
 
+> **역사적 OCI/홈 mTLS bridge 기록 — 현재 30881/OCI bridge 절차 실행 금지.** 최신 운영 경로 및 gate는 [홈 Cloudflare Tunnel runbook](devhub-home-tunnel-rollout.md)을 따른다. Docker Hub pull helper만 계속 사용한다. 기존 자원은 별도 정리 승인까지 보존한다.
+
 ## 연결 및 보안 계약
 
 ```text
