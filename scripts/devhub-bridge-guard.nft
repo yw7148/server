@@ -1,0 +1,10 @@
+# Dedicated host firewall table for the new Devhub bridge NodePort only.
+# Match the original local destination before kube-proxy's dstnat priority -100.
+# The accept verdict here does not bypass later nft/iptables/UFW base chains.
+# create (rather than add) fails if an unexpected table already exists.
+create table inet devhub_bridge_guard
+add chain inet devhub_bridge_guard pre_dnat { type filter hook prerouting priority -150; policy accept; }
+add chain inet devhub_bridge_guard local_output { type filter hook output priority -150; policy accept; }
+add rule inet devhub_bridge_guard pre_dnat fib daddr type local tcp dport 30881 iifname "tailscale0" ip saddr 100.113.82.40 ip daddr 100.74.36.29 counter accept comment "devhub-bridge-oci-control"
+add rule inet devhub_bridge_guard pre_dnat fib daddr type local tcp dport 30881 counter drop comment "devhub-bridge-other-ingress"
+add rule inet devhub_bridge_guard local_output fib daddr type local tcp dport 30881 counter drop comment "devhub-bridge-local-output"

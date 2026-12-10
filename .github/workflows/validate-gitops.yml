@@ -34,3 +34,7 @@ jobs:
           kustomize build apps/devhub-gateway/overlays/prod >/dev/null
       - name: Test the private Devhub bridge with disposable credentials
         run: scripts/test-devhub-bridge.sh
+      - name: Validate home rollout helper syntax
+        run: |
+          python3 -m py_compile scripts/devhub-bridge-firewall.py scripts/devhub-registry-pull.py
+          bash -n scripts/test-devhub-bridge-firewall.sh
