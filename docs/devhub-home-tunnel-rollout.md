@@ -56,6 +56,6 @@ ssh -t home-server "python3 /home/youngwon/.local/state/devhub/rollout-tools-202
 ## 공개 메모 API 승격
 
 1. Devhub API의 신규 SQLite 테이블은 기존 PV를 삭제하거나 교체하지 않는다. 운영 SQLite 백업·복원 및 진행 중인 Hermes 작업 확인 후, 합성 데이터로 검증된 API 후보 digest를 기존 Devhub 승격 절차로 먼저 배포한다.
-2. Gateway 공개 메모 경로 변경 PR을 병합한 커밋에서 `0.0.6` 이미지를 발행한다. CI 및 실제 홈서버 이미지 pull 검증 후에만 이 GitOps 변경을 병합한다. Portfolio Gateway 이미지는 변경하지 않는다.
+2. Gateway 공개 메모 경로 변경 PR을 병합한 커밋에서 `0.0.6` 이미지를 발행한다. CI 및 실제 홈서버 이미지 pull 검증 후, 이 overlay의 kustomization.yaml에 검증된 index digest를 고정하고 렌더 결과를 대조한 뒤에만 이 GitOps 변경을 병합한다. Portfolio Gateway 이미지는 변경하지 않는다.
 3. 홈 Gateway rollout과 healthz, 익명 공개 목록의 200 및 no-store, 관리자 경로의 무토큰 401/비관리자 403, 허용 origin CORS 및 금지 경로 차단을 확인한다. Cloudflare가 공개 목록을 캐시하지 않는지 확인한다. 기존 운영 원본은 게시하지 않는다.
 4. API·Gateway 확인 후 프론트엔드를 전환한다. 게시 취소 즉시 조회와 캐시 검증은 별도의 합성 데이터 환경에서 진행한다. 장애 시 프론트/Gateway부터 이전 버전으로 돌리고, 기존 데이터 PV는 보존한다.

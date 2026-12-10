@@ -8,5 +8,5 @@ resources:
   - network-policy.yaml
 images:
   - name: yw7148/gateway-server
-    newTag: 0.0.5
-    digest: sha256:c6a7053853d42709a260a2aa1e08d0250238b4fc1a5f0f5189a42fa7a81c8260
+    newTag: 0.0.6
+    # Draft only: pin the verified 0.0.6 image index digest before marking ready.
