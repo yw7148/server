@@ -6,6 +6,7 @@ resources:
   - gateway-service.yaml
   - cloudflared-deployment.yaml
   - network-policy.yaml
+  - workshop-model.yaml
 images:
   - name: yw7148/gateway-server
     newTag: 0.0.6
