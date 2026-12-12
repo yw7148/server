@@ -63,3 +63,9 @@ ssh -t home-server "python3 /home/youngwon/.local/state/devhub/rollout-tools-202
 2026-12-11 승격 검증:
 - Devhub API [후보 run 48582602411](https://github.com/yw7148/devhub/actions/runs/48582602411) 및 [승격 run 48583026241](https://github.com/yw7148/devhub/actions/runs/48583026241) 성공. 승인 index sha256:0e1b20eeb8d6eb5ac0c29de9a03b8127d2be08bf1f503e0db71d87affa6ee95c. SQLite 온라인 백업 복원 integrity ok, 진행 작업 0, 배포 전후 기존 tasks/messages 전 행 동일 및 두 PVC UID/Bound 보존, 새 notes/publications 비어 있음.
 - Gateway [tag run 48583458692](https://github.com/yw7148/gateway-server/actions/runs/48583458692) 검증·이미지 발행 성공. 승인 index sha256:935ed451f0353ee8d76d21dbd8acd68532c3e550664acd1f27d70a3d779edca5, amd64 sha256:9cb566bb9cfebf2a1c2cbfb03d7a3127c44b665ba7514b81027c9a764ddff6ba. 실제 홈의 일회용 no-PVC/no-Service Pod에서 양 승인 이미지 pull 및 격리된 합성 ADMIN/USER JWT, 작업·메모, 게시·수정·중복·취소, no-store/CORS 및 비인가 쓰기 차단 검증 성공 후 Pod 정리.
+
+## 작업실의 사설 텍스트 추론
+
+홈 `devhub` 네임스페이스의 전용 Ollama는 CPU 2개와 메모리 4Gi를 요청하고 CPU 6개·메모리 6Gi·동시 추론 1개로 제한합니다. [공개 Qwen3 4B Instruct 가중치](https://ollama.com/library/qwen3:4b-instruct-2507-q4_K_M)의 Ollama manifest digest는 `sha256:0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0`입니다. 별도 seed Job이 공개 레지스트리에서 다운로드하고 digest를 확인합니다. Ollama는 동일한 PVC를 읽기 전용으로 마운트하고 모델 사용 중 외부 네트워크에 송신할 수 없습니다. 모델 ClusterIP는 `app=devhub` 및 Gateway 모드 라벨이 있는 API Pod에서만 접근할 수 있습니다.
+
+Argo CD에서 `devhub-home` AppProject를 먼저 동기화하고 홈 앱을 동기화합니다. seed Job 성공, 추론 Deployment 준비, ConfigMap, 사설 연결, 외부 연결 차단을 확인한 뒤 Devhub API를 승격합니다. Gateway는 API 확인 후 별도 승격합니다. 모델 롤백은 모델 ConfigMap을 제거하고 API를 재기동해 신규 추론을 비활성화한 다음, 이전 GitOps revision으로 동기화합니다. 기존 API·Hermes PVC와 가중치 캐시 PVC는 보존합니다.
