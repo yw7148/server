@@ -9,5 +9,5 @@ resources:
   - workshop-model.yaml
 images:
   - name: yw7148/gateway-server
-    newTag: 0.0.6
-    digest: sha256:935ed451f0353ee8d76d21dbd8acd68532c3e550664acd1f27d70a3d779edca5
+    newTag: 0.0.7
+    digest: sha256:52cc575c189dddea636887a0ebb9600c2b64b1acb4304a68d481ffe3cd577dae

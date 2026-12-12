@@ -3,7 +3,7 @@ kind: PersistentVolumeClaim
 metadata:
   name: devhub-workshop-model
   annotations:
-    argocd.argoproj.io/sync-wave: "-4"
+    argocd.argoproj.io/sync-wave: "-3"
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   accessModes: [ReadWriteOnce]
