@@ -34,3 +34,5 @@ jobs:
       - name: Validate home rollout helper syntax
         run: |
           python3 -m py_compile scripts/devhub-registry-pull.py
+      - name: Verify DevHub SQLite WAL backup and restore
+        run: python3 scripts/test-devhub-sqlite-backup.py
