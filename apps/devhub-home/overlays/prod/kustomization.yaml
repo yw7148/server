@@ -7,6 +7,11 @@ resources:
   - cloudflared-deployment.yaml
   - network-policy.yaml
   - workshop-model.yaml
+  - sqlite-backup.yaml
+configMapGenerator:
+  - name: devhub-sqlite-backup
+    files:
+      - backup.py=devhub-sqlite-backup.py
 images:
   - name: yw7148/gateway-server
     newTag: 0.0.8
