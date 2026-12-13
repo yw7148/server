@@ -20,7 +20,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: gateway
-          image: yw7148/gateway-server:0.0.7
+          image: yw7148/gateway-server:0.0.8
           securityContext:
             runAsNonRoot: true
             allowPrivilegeEscalation: false
