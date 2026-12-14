@@ -252,7 +252,7 @@ apps/
 
 ### 1. OCI Infrastructure Verification
 
-- `/home/youngwon/terraform` 리포 기준으로 `instance-control`, `instance-worker-1`, `instance-worker-2`가 정상 상태인지 확인한다.
+- Terraform 저장소 경로 `${TERRAFORM_DIR}`를 기준으로 `instance-control`, `instance-worker-1`, `instance-worker-2`가 정상 상태인지 확인한다.
 - 세 노드 모두 SSH 접근과 내부 네트워크 통신이 가능한지 확인한다.
 
 ### 2. Home Management Cluster Bootstrap
