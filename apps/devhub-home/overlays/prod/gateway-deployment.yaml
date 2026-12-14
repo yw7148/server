@@ -45,6 +45,12 @@ spec:
               value: devhub-api
             - name: DEVHUB_FRONTEND_ORIGIN
               value: https://devhub.youngwon.me
+            - name: DEVHUB_MCP_OWNER_SUBJECT
+              valueFrom:
+                secretKeyRef:
+                  name: devhub-mcp
+                  key: owner-subject
+                  optional: true
           ports:
             - name: http
               containerPort: 8081
