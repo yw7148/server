@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: verdaccio-headless
+  labels:
+    app.kubernetes.io/name: verdaccio
+    app.kubernetes.io/part-of: youngwon-platform
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: verdaccio
+  ports:
+    - name: http
+      port: 4873
+      targetPort: http

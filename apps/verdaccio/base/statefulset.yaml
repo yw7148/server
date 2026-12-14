@@ -1,0 +1,94 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: verdaccio
+  labels:
+    app.kubernetes.io/name: verdaccio
+    app.kubernetes.io/part-of: youngwon-platform
+spec:
+  serviceName: verdaccio-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: verdaccio
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: verdaccio
+        app.kubernetes.io/part-of: youngwon-platform
+    spec:
+      securityContext:
+        fsGroup: 65533
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: verdaccio
+          image: verdaccio/verdaccio:6.11.4@sha256:12aa308710fae79576f9901bdcf5caf06dcb2abee52f6d6a25c2ee98fff32614
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: VERDACCIO_PUBLIC_URL
+              value: https://packages.youngwon.me
+          ports:
+            - name: http
+              containerPort: 4873
+          startupProbe:
+            httpGet:
+              path: /-/ping
+              port: http
+            failureThreshold: 30
+            periodSeconds: 2
+          readinessProbe:
+            httpGet:
+              path: /-/ping
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /-/ping
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 65533
+          volumeMounts:
+            - name: config
+              mountPath: /verdaccio/conf
+              readOnly: true
+            - name: auth
+              mountPath: /verdaccio/auth
+              readOnly: true
+            - name: storage
+              mountPath: /verdaccio/storage
+      volumes:
+        - name: config
+          configMap:
+            name: verdaccio-config
+        - name: auth
+          secret:
+            secretName: verdaccio-auth
+      terminationGracePeriodSeconds: 30
+  volumeClaimTemplates:
+    - metadata:
+        name: storage
+        labels:
+          app.kubernetes.io/name: verdaccio
+          app.kubernetes.io/part-of: youngwon-platform
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 5Gi
