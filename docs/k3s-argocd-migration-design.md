@@ -118,7 +118,7 @@ flowchart TD
 - Shape: `VM.Standard.A1.Flex`
 - OCPU: `1`
 - Memory: `6GB`
-- Private IP: `10.0.0.195`
+- Private IP: `${CONTROL_PLANE_IP}`
 
 ### OCI `instance-worker-1`
 
@@ -130,7 +130,7 @@ flowchart TD
 - Shape: `VM.Standard.A1.Flex`
 - OCPU: `2`
 - Memory: `9GB`
-- Private IP: `10.0.0.149`
+- Private IP: `${WORKER_A_IP}`
 
 ### OCI `instance-worker-2`
 
@@ -142,7 +142,7 @@ flowchart TD
 - Shape: `VM.Standard.A1.Flex`
 - OCPU: `1`
 - Memory: `9GB`
-- Private IP: `10.0.0.81`
+- Private IP: `${WORKER_B_IP}`
 
 ## Networking, DNS, and Security
 
