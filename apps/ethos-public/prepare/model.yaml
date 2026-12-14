@@ -32,6 +32,11 @@ spec:
       nodeSelector:
         kubernetes.io/arch: arm64
         workloads.youngwon.me.node-restriction.kubernetes.io/ethos-public: "true"
+      tolerations:
+        - key: workloads.youngwon.me/ethos-public
+          operator: Equal
+          value: "true"
+          effect: NoSchedule
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
