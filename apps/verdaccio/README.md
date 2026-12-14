@@ -12,7 +12,7 @@ Argo CD의 `verdaccio-prod`가 OCI k3s의 `packages` 네임스페이스에 배�
 
 ## 클라이언트 인증
 
-발급한 API 토큰의 유효 기간은 90일이다. `publisher` 토큰은 표준 입력으로 비공개 `yw7148/youngwon-api-contracts` 저장소의 Actions secret `YOUNGWON_NPM_PUBLISH_TOKEN`에 설정한다. `reader` 토큰은 설치 담당자가 액세스할 수 있는 로컬 비밀 저장소에 저장한다. 재발급 시 각 저장소의 토큰을 갱신한다.
+발급한 API 토큰의 유효 기간은 90일이다. `publisher` 토큰은 표준 입력으로 비공개 `yw7148/youngwon-api-contracts` 저장소의 `portfolio-npm` 환경에 있는 Actions secret `YOUNGWON_NPM_PUBLISH_TOKEN`에 설정한다. `reader` 토큰은 설치 담당자가 액세스할 수 있는 로컬 비밀 저장소에 저장한다. 재발급 시 각 비밀 저장소의 토큰을 갱신한다.
 
 설치 프로젝트의 npm 설정은 범위와 인증 호스트를 각각 명시한다. 공개 의존성은 npm 기본 레지스트리에서 받는다.
 
