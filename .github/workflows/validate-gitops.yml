@@ -31,6 +31,8 @@ jobs:
           kustomize build apps/portfolio/overlays/prod >/dev/null
           kustomize build apps/auth-server/overlays/prod >/dev/null
           kustomize build apps/devhub-home/overlays/prod >/dev/null
+      - name: Verify Ethos public deployment preparation
+        run: bash scripts/validate-ethos-public.sh
       - name: Validate home rollout helper syntax
         run: |
           python3 -m py_compile scripts/devhub-registry-pull.py
