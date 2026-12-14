@@ -17,6 +17,8 @@ spec:
         app.kubernetes.io/name: verdaccio
         app.kubernetes.io/part-of: youngwon-platform
     spec:
+      # The Service's VERDACCIO_PORT variable conflicts with the image's listen port.
+      enableServiceLinks: false
       securityContext:
         fsGroup: 65533
         fsGroupChangePolicy: OnRootMismatch
