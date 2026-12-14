@@ -47,11 +47,13 @@ hostname
 ip -4 addr show | grep "10.0.0."
 ```
 
+각 노드의 사설 IPv4 주소는 비공개 인벤토리에서 확인한다. 아래 명령을 실행할 셸마다 `CONTROL_PLANE_IP`, `WORKER_A_IP`, `WORKER_B_IP`를 해당 노드의 주소로 설정하고 다음 결과와 대조한다.
+
 예상 결과:
 
-- `instance-control`에서는 `10.0.0.195`
-- `instance-worker-1`에서는 `10.0.0.149`
-- `instance-worker-2`에서는 `10.0.0.81`
+- `instance-control`에서는 `${CONTROL_PLANE_IP}`
+- `instance-worker-1`에서는 `${WORKER_A_IP}`
+- `instance-worker-2`에서는 `${WORKER_B_IP}`
 
 ### 2.1 Control Plane on `instance-control`
 
@@ -61,8 +63,8 @@ ip -4 addr show | grep "10.0.0."
 curl -sfL https://get.k3s.io | \
   INSTALL_K3S_EXEC="server \
     --write-kubeconfig-mode 644 \
-    --node-ip 10.0.0.195 \
-    --advertise-address 10.0.0.195 \
+    --node-ip ${CONTROL_PLANE_IP:?} \
+    --advertise-address ${CONTROL_PLANE_IP:?} \
     --tls-san <OCI_CONTROL_PUBLIC_IP>" \
   sh -
 ```
@@ -80,7 +82,7 @@ sudo cat /var/lib/rancher/k3s/server/node-token
 먼저 control plane 연결 확인:
 
 ```bash
-curl -k https://10.0.0.195:6443/cacerts
+curl -k https://${CONTROL_PLANE_IP:?}:6443/cacerts
 ```
 
 여기서 CA 인증서가 내려오지 않으면 join 전에 아래를 먼저 확인한다.
@@ -93,9 +95,9 @@ curl -k https://10.0.0.195:6443/cacerts
 
 ```bash
 curl -sfL https://get.k3s.io | \
-  K3S_URL=https://10.0.0.195:6443 \
+  K3S_URL=https://${CONTROL_PLANE_IP:?}:6443 \
   K3S_TOKEN=<NODE_TOKEN> \
-  INSTALL_K3S_EXEC="agent --node-ip 10.0.0.149" \
+  INSTALL_K3S_EXEC="agent --node-ip ${WORKER_A_IP:?}" \
   sh -
 ```
 
@@ -106,16 +108,16 @@ curl -sfL https://get.k3s.io | \
 먼저 control plane 연결 확인:
 
 ```bash
-curl -k https://10.0.0.195:6443/cacerts
+curl -k https://${CONTROL_PLANE_IP:?}:6443/cacerts
 ```
 
 정상 응답이 오면 join:
 
 ```bash
 curl -sfL https://get.k3s.io | \
-  K3S_URL=https://10.0.0.195:6443 \
+  K3S_URL=https://${CONTROL_PLANE_IP:?}:6443 \
   K3S_TOKEN=<NODE_TOKEN> \
-  INSTALL_K3S_EXEC="agent --node-ip 10.0.0.81" \
+  INSTALL_K3S_EXEC="agent --node-ip ${WORKER_B_IP:?}" \
   sh -
 ```
 
@@ -135,7 +137,7 @@ sudo kubectl get nodes -o wide
 
 - `instance-control`에서 worker join 명령을 실행했다.
 - `systemctl status k3s-agent`가 실패한다.
-- `--node-ip 10.0.0.149` 같은 worker IP를 control plane 노드에서 사용했다.
+- `--node-ip ${WORKER_A_IP}` 같은 worker IP를 control plane 노드에서 사용했다.
 
 이 경우 원인은 대체로 다음 둘 중 하나다.
 
@@ -158,8 +160,8 @@ sudo systemctl daemon-reload
 curl -sfL https://get.k3s.io | \
   INSTALL_K3S_EXEC="server \
     --write-kubeconfig-mode 644 \
-    --node-ip 10.0.0.195 \
-    --advertise-address 10.0.0.195 \
+    --node-ip ${CONTROL_PLANE_IP:?} \
+    --advertise-address ${CONTROL_PLANE_IP:?} \
     --tls-san <OCI_CONTROL_PUBLIC_IP>" \
   sh -
 ```
@@ -185,7 +187,7 @@ sudo systemctl daemon-reload
 
 ```bash
 curl -sfL https://get.k3s.io | \
-  K3S_URL=https://10.0.0.195:6443 \
+  K3S_URL=https://${CONTROL_PLANE_IP:?}:6443 \
   K3S_TOKEN=<NODE_TOKEN> \
   INSTALL_K3S_EXEC="agent --node-ip <THIS_WORKER_PRIVATE_IP>" \
   sh -
@@ -203,7 +205,7 @@ sudo /usr/local/bin/k3s kubectl delete node instance-worker-2 || true
 worker 로그에 아래 같은 메시지가 보이면:
 
 ```text
-Failed to validate connection to cluster at https://10.0.0.195:6443
+Failed to validate connection to cluster at https://${CONTROL_PLANE_IP:?}:6443
 failed to get CA certs
 Get "https://127.0.0.1:6444/cacerts": read tcp 127.0.0.1:*->127.0.0.1:6444: read: connection reset by peer
 ```
@@ -211,7 +213,7 @@ Get "https://127.0.0.1:6444/cacerts": read tcp 127.0.0.1:*->127.0.0.1:6444: read
 대개 원인은 아래 셋 중 하나다.
 
 - `instance-control`의 `k3s.service`가 실제로 떠 있지 않다.
-- worker에서 `10.0.0.195:6443`에 접근할 수 없다.
+- worker에서 `${CONTROL_PLANE_IP}:6443`에 접근할 수 없다.
 - worker에 남아 있는 이전 join 상태가 새 시도와 충돌한다.
 
 확인 순서:
@@ -227,7 +229,7 @@ sudo /usr/local/bin/k3s kubectl get nodes -o wide
 2. worker
 
 ```bash
-curl -k https://10.0.0.195:6443/cacerts
+curl -k https://${CONTROL_PLANE_IP:?}:6443/cacerts
 sudo journalctl -u k3s-agent -n 100 --no-pager -l
 ```
 

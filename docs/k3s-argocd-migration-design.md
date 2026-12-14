@@ -118,7 +118,7 @@ flowchart TD
 - Shape: `VM.Standard.A1.Flex`
 - OCPU: `1`
 - Memory: `6GB`
-- Private IP: `10.0.0.195`
+- Private IP: `${CONTROL_PLANE_IP}`
 
 ### OCI `instance-worker-1`
 
@@ -130,7 +130,7 @@ flowchart TD
 - Shape: `VM.Standard.A1.Flex`
 - OCPU: `2`
 - Memory: `9GB`
-- Private IP: `10.0.0.149`
+- Private IP: `${WORKER_A_IP}`
 
 ### OCI `instance-worker-2`
 
@@ -142,7 +142,7 @@ flowchart TD
 - Shape: `VM.Standard.A1.Flex`
 - OCPU: `1`
 - Memory: `9GB`
-- Private IP: `10.0.0.81`
+- Private IP: `${WORKER_B_IP}`
 
 ## Networking, DNS, and Security
 
@@ -252,7 +252,7 @@ apps/
 
 ### 1. OCI Infrastructure Verification
 
-- `/home/youngwon/terraform` 리포 기준으로 `instance-control`, `instance-worker-1`, `instance-worker-2`가 정상 상태인지 확인한다.
+- Terraform 저장소 경로 `${TERRAFORM_DIR}`를 기준으로 `instance-control`, `instance-worker-1`, `instance-worker-2`가 정상 상태인지 확인한다.
 - 세 노드 모두 SSH 접근과 내부 네트워크 통신이 가능한지 확인한다.
 
 ### 2. Home Management Cluster Bootstrap

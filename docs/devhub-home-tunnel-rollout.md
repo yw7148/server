@@ -48,9 +48,16 @@
 
 현재 사용하는 홈 운영 도구는 `scripts/devhub-registry-pull.py`이며, 홈 staging 경로의 동일 도구를 보존한다. 기존 `devhub-registry` 읽기 전용 Secret은 교체하지 않는다. 후보 검증 시 최신 승인된 Docker Hub index/amd64 digest를 확인하고, 운영 작업을 생성하지 않는 일회용 image pull probe를 필요한 경우에만 사용한다.
 
+원격 호스트에서 검증한 스크립트의 절대 경로를 로컬 셸의 `REMOTE_SCRIPT`에 지정한다. 경로에는 영문자, 숫자, 점, 밑줄, 하이픈과 슬래시만 사용한다.
+
 ```bash
 # INDEX_DIGEST와 AMD64_DIGEST는 승인된 최신 후보의 sha256:... 값
-ssh -t home-server "python3 /home/youngwon/.local/state/devhub/rollout-tools-20261210/devhub-registry-pull.py probe $INDEX_DIGEST $AMD64_DIGEST"
+if [[ ${REMOTE_SCRIPT:-} =~ ^/[a-zA-Z0-9._/-]+$ ]]; then
+  ssh -t home-server "python3 '${REMOTE_SCRIPT}' probe $INDEX_DIGEST $AMD64_DIGEST"
+else
+  printf '%s\n' 'REMOTE_SCRIPT에 유효한 절대 경로를 지정하세요.' >&2
+  false
+fi
 ```
 
 ## 공개 메모 API 승격
