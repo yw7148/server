@@ -14,5 +14,5 @@ configMapGenerator:
       - backup.py=devhub-sqlite-backup.py
 images:
   - name: yw7148/gateway-server
-    newTag: 0.0.9
-    digest: sha256:8f4e8e014348783ebb6918bb6493125e473ea3fbf07bf337c83791a6d38e750e
+    newTag: 0.0.10
+    digest: sha256:b1ee6b7bc012bbd529a7aae3af8e5063069991f2685da278ef83cb687d83708a
