@@ -8,8 +8,8 @@ resources:
 
 images:
   - name: yw7148/youngwon-auth-server
-    newTag: 0.0.8
-    digest: sha256:019e5a78ec9e82038c4ffd05a6c02f3b8a599944001b4916fe1fe9e2f62c9842
+    newTag: 0.0.9
+    digest: sha256:25d0af5d5ec7168a0df05cdb1480e74ad0dc1983f9766531450b12a3aa5e221f
 
 patches:
   - target:
@@ -36,3 +36,5 @@ patches:
                     value: https://devhub.youngwon.me
                   - name: AUTH_DEVHUB_API_AUDIENCE
                     value: devhub-api
+                  - name: AUTH_DEVHUB_MCP_ENABLED
+                    value: "true"
