@@ -1,0 +1,38 @@
+storage: /verdaccio/storage
+
+auth:
+  htpasswd:
+    file: /verdaccio/auth/htpasswd
+    max_users: -1
+    algorithm: bcrypt
+    rounds: 10
+
+uplinks: {}
+
+security:
+  api:
+    jwt:
+      sign:
+        expiresIn: 90d
+
+packages:
+  '@youngwon/*':
+    access: reader publisher
+    publish: publisher
+    # Verdaccio falls back to publish permissions when this list is empty.
+    unpublish: disabled-unpublish
+    proxy: []
+
+  '**':
+    access: []
+    publish: []
+    unpublish: []
+    proxy: []
+
+web:
+  enable: false
+
+log:
+  type: stdout
+  format: json
+  level: warn

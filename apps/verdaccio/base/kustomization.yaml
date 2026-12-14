@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - externalsecret.yaml
+  - headless-service.yaml
+  - statefulset.yaml
+  - service.yaml
+  - ingress.yaml
+  - middleware.yaml
+  - network-policy.yaml
+
+configMapGenerator:
+  - name: verdaccio-config
+    files:
+      - config.yaml=config/config.yaml
+
+generatorOptions:
+  labels:
+    app.kubernetes.io/name: verdaccio
+    app.kubernetes.io/part-of: youngwon-platform
