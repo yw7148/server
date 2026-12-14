@@ -8,7 +8,7 @@ Argo CD의 `verdaccio-prod`가 OCI k3s의 `packages` 네임스페이스에 배�
 2. 기존 `oci-vault` ClusterSecretStore를 [OCI 적용 가이드](../../docs/oci-k3s-apply-guide.md)대로 적용한다. External Secrets Operator가 `packages/verdaccio-auth`를 관리한다.
 3. `verdaccio-prod`를 동기화한다. ExternalSecret, StatefulSet, 5Gi `local-path` PVC가 준비되었는지 확인한다. PVC에는 패키지와 토큰 서명 키가 함께 저장된다. 백업이나 노드 이전 시 PVC 전체를 보존한다.
 4. Cloudflare `youngwon.me` zone에 `packages.youngwon.me`의 DNS-only A 레코드를 기존 OCI Traefik origin으로 추가한다. cert-manager의 `packages-youngwon-me-tls`가 Ready이고 origin HTTPS의 호스트 검증이 통과하면 해당 레코드의 프록시를 적용한다. 기존 zone TLS 설정을 사용한다.
-5. 공개 HTTPS로 `/-/ping`과 인증된 `/-/whoami`를 확인한다. 인증 없는 `@youngwon/*` 메타데이터 및 tarball 요청과 등록 요청은 거부되어야 한다. `/-/ping`은 상태만 반환하는 공개 헬스체크다.
+5. 공개 HTTPS로 `/-/ping`과 인증된 `/-/whoami`를 확인한다. 인증 없는 `@youngwon/*` 메타데이터 및 tarball 요청과 등록 요청은 거부되어야 한다. Traefik이 전달한 `Cache-Control: private, no-store`도 확인한다. `/-/ping`은 상태만 반환하는 공개 헬스체크다.
 
 ## 클라이언트 인증
 
