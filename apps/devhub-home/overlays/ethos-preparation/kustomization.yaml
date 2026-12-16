@@ -4,6 +4,11 @@ kind: Kustomization
 resources:
   - ../prod
 
+images:
+  - name: yw7148/gateway-server
+    newTag: 0.0.11
+    digest: sha256:46c636d81c0f416c5512d928fe6bebf17b744fc78854b05288749aaba450ad90
+
 patches:
   - target:
       group: apps
