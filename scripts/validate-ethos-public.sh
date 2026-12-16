@@ -144,3 +144,5 @@ abort "Only Traefik may reach the solver on its expected port" unless
   acme_policy.fetch("ingress") == [{ "from" => rewrite_ingress.fetch("from"), "ports" => [{ "port" => 8089, "protocol" => "TCP" }] }]
 puts "Ethos: offline render, token scope, scheduling, readiness, ACME, and route checks passed"
 RUBY
+
+bash scripts/validate-devhub-home-ethos.sh
