@@ -33,6 +33,8 @@ jobs:
           kustomize build apps/devhub-home/overlays/prod >/dev/null
       - name: Verify Ethos public deployment preparation
         run: bash scripts/validate-ethos-public.sh
+      - name: Verify inactive Serendipity home preparation
+        run: python3 scripts/validate-serendipity-home.py
       - name: Validate home rollout helper syntax
         run: |
           python3 -m py_compile scripts/devhub-registry-pull.py
