@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: devhub-serendipity-vault-sync
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: devhub-serendipity-vault-sync
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [devhub-serendipity]
+    verbs: [patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: devhub-serendipity-vault-sync
+subjects:
+  - kind: ServiceAccount
+    name: devhub-serendipity-vault-sync
+    namespace: devhub
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: devhub-serendipity-vault-sync
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: devhub-serendipity-vault-sync
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: devhub-serendipity-vault-sync
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []

@@ -1,0 +1,6 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Until a Serendipity image is approved, render exactly the current Ethos release.
+resources:
+  - ../../../overlays/ethos-preparation
