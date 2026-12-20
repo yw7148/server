@@ -715,6 +715,9 @@ class SerendipityHomeContract(unittest.TestCase):
         for name in ("render-vault-sync.py", "vault-sync-admission.yaml", "vault-sync/job.yaml"):
             self.assertFalse((PREPARE / name).exists())
 
+    def test_staged_mtls_and_tunnel_preparation(self):
+        subprocess.run([sys.executable, str(ROOT / "scripts/test-serendipity-mtls.py")], check=True)
+
     def test_gateway_matches_ethos_and_workload_patch_consumes_one_key(self):
         self.assertEqual(render(PREPARE / "gateway"), render("apps/devhub-home/overlays/ethos-preparation"))
         for directory in ("argocd", "apps/devhub-home/overlays/prod", "apps/devhub-home/overlays/ethos-preparation"):

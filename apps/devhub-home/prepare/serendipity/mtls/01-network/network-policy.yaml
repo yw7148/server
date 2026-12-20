@@ -1,0 +1,63 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: serendipity-relay-to-gateway
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: devhub-cloudflared
+      devhub.youngwon.me/serendipity-mtls: relay
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: devhub-home-gateway
+              devhub.youngwon.me/serendipity-mtls: gateway
+      ports:
+        - {protocol: TCP, port: 8443}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: serendipity-gateway-from-relay
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: devhub-home-gateway
+      devhub.youngwon.me/serendipity-mtls: gateway
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: devhub-cloudflared
+              devhub.youngwon.me/serendipity-mtls: relay
+      ports:
+        - {protocol: TCP, port: 8443}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: serendipity-web-from-gateway
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  podSelector:
+    matchLabels:
+      app: devhub
+      devhub.youngwon.me/auth-mode: gateway
+      devhub.youngwon.me/serendipity-mtls: web
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: devhub-home-gateway
+              devhub.youngwon.me/serendipity-mtls: gateway
+      ports:
+        - {protocol: TCP, port: 8443}
