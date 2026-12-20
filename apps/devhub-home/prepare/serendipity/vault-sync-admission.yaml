@@ -1,0 +1,57 @@
+# Separate owner review. Neither the base nor the operator renderer includes these resources.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: devhub-serendipity-vault-sync
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [UPDATE]
+        resources: [secrets]
+        resourceNames: [devhub-serendipity]
+        scope: Namespaced
+  matchConditions:
+    - name: sync-account
+      expression: >-
+        request.namespace == 'devhub' &&
+        request.userInfo.username == 'system:serviceaccount:devhub:devhub-serendipity-vault-sync'
+  validations:
+    - expression: >-
+        oldObject.type == 'Opaque' && object.type == oldObject.type &&
+        has(oldObject.data) && has(object.data) &&
+        'SERENDIPITY_OPENAI_SERVICE_KEY' in oldObject.data &&
+        object.data.size() == oldObject.data.size() &&
+        oldObject.data.all(k, k in object.data &&
+          (k == 'SERENDIPITY_OPENAI_SERVICE_KEY' || object.data[k] == oldObject.data[k]))
+      message: "Sync may replace only the existing Serendipity data entry."
+    - expression: >-
+        object.metadata.name == oldObject.metadata.name &&
+        object.metadata.namespace == oldObject.metadata.namespace &&
+        object.metadata.uid == oldObject.metadata.uid &&
+        object.metadata.resourceVersion == oldObject.metadata.resourceVersion &&
+        has(object.immutable) == has(oldObject.immutable) &&
+        (!has(object.immutable) || object.immutable == oldObject.immutable) &&
+        has(object.metadata.labels) == has(oldObject.metadata.labels) &&
+        (!has(object.metadata.labels) || object.metadata.labels == oldObject.metadata.labels) &&
+        has(object.metadata.annotations) == has(oldObject.metadata.annotations) &&
+        (!has(object.metadata.annotations) || object.metadata.annotations == oldObject.metadata.annotations) &&
+        has(object.metadata.ownerReferences) == has(oldObject.metadata.ownerReferences) &&
+        (!has(object.metadata.ownerReferences) || object.metadata.ownerReferences == oldObject.metadata.ownerReferences) &&
+        has(object.metadata.finalizers) == has(oldObject.metadata.finalizers) &&
+        (!has(object.metadata.finalizers) || object.metadata.finalizers == oldObject.metadata.finalizers)
+      message: "Sync must preserve Secret metadata and mutability."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: devhub-serendipity-vault-sync
+spec:
+  policyName: devhub-serendipity-vault-sync
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: devhub

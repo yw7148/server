@@ -10,6 +10,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, Mock, patch
@@ -27,10 +28,14 @@ FIXTURE_VAULT_SECRET_ID = "ocid1.vaultsecret.oc1.ap-chuncheon-1.syntheticfixture
 FIXTURE_LEGACY_SECRET_ID = "ocid1.vaultsecret.oc1.ap-chuncheon-1.syntheticmanagedonly"
 FIXTURE_KUBE_UID = "10000000-0000-4000-8000-000000000001"
 FIXTURE_RESOURCE_VERSION = "123"
-FIXTURE_VERSION = 4
+FIXTURE_VERSION = 1
+FIXTURE_API_PORT = 6443
 FIXTURE_VALUE = b"sk-fixture-serendipity-test-only"
 FIXTURE_ENCODED = base64.b64encode(FIXTURE_VALUE).decode("ascii")
-FIXTURE_APPROVAL = [FIXTURE_VAULT_SECRET_ID, str(FIXTURE_VERSION), FIXTURE_KUBE_UID, FIXTURE_RESOURCE_VERSION]
+FIXTURE_APPROVAL = [FIXTURE_VAULT_SECRET_ID, FIXTURE_KUBE_UID, FIXTURE_RESOURCE_VERSION, str(FIXTURE_API_PORT)]
+FIXTURE_RENDER = dict(zip(("source", "uid", "rv", "api_port"), FIXTURE_APPROVAL))
+# Numeric examples for local rendering only. Neither endpoint is contacted.
+FIXTURE_RENDER.update(api_ip="192.168.123.17", oci_ip="93.184.216.34")
 
 METADATA_PERMISSIONS = {
     "SECRET_INSPECT",
@@ -135,7 +140,7 @@ class SerendipityHomeContract(unittest.TestCase):
     def test_suspended_template_arguments_stop_before_network(self):
         fetch, write = Mock(), Mock()
         with redirect_stderr(io.StringIO()):
-            self.assertEqual(sync.run(["APPROVAL_REQUIRED", "0", "APPROVAL_REQUIRED", "APPROVAL_REQUIRED"],
+            self.assertEqual(sync.run(["APPROVAL_REQUIRED"] * 4,
                                       fetch, write), 1)
         fetch.assert_not_called()
         write.assert_not_called()
@@ -145,8 +150,8 @@ class SerendipityHomeContract(unittest.TestCase):
         output, errors = io.StringIO(), io.StringIO()
         with redirect_stdout(output), redirect_stderr(errors):
             self.assertEqual(sync.run(FIXTURE_APPROVAL, fetch, write), 0)
-        fetch.assert_called_once_with(FIXTURE_VAULT_SECRET_ID, "CURRENT")
-        write.assert_called_once_with([
+        fetch.assert_called_once_with(FIXTURE_VAULT_SECRET_ID)
+        write.assert_called_once_with(FIXTURE_API_PORT, [
             {"op": "test", "path": "/metadata/uid", "value": FIXTURE_KUBE_UID},
             {"op": "test", "path": "/metadata/resourceVersion", "value": FIXTURE_RESOURCE_VERSION},
             {"op": "replace", "path": "/data/SERENDIPITY_OPENAI_SERVICE_KEY", "value": FIXTURE_ENCODED},
@@ -158,7 +163,9 @@ class SerendipityHomeContract(unittest.TestCase):
         for bundle in (
             bundle_fixture(source="fixture-unrelated-id"),
             bundle_fixture(stages=("PREVIOUS",)),
+            bundle_fixture(stages="NOT_CURRENT"),
             bundle_fixture(version=FIXTURE_VERSION + 1),
+            bundle_fixture(version=True),
             bundle_fixture(content_type="UNKNOWN"),
             bundle_fixture(""),
             bundle_fixture("ICAg"),
@@ -189,7 +196,7 @@ class SerendipityHomeContract(unittest.TestCase):
             document = {"metadata": {"uid": uid, "resourceVersion": version},
                         "data": {sync.DESTINATION_KEY: "previous-fixture"}}
 
-            def write(payload):
+            def write(port, payload):
                 for item in payload:
                     _, field, key = item["path"].split("/")
                     if item["op"] == "test" and document[field][key] != item["value"]:
@@ -201,7 +208,7 @@ class SerendipityHomeContract(unittest.TestCase):
                 self.assertEqual(sync.run(FIXTURE_APPROVAL, Mock(return_value=bundle_fixture()), write), 1)
             self.assertEqual(document["data"][sync.DESTINATION_KEY], "previous-fixture")
 
-    def test_vault_adapter_requests_one_id_and_current(self):
+    def test_vault_adapter_pins_endpoint_version_and_transport(self):
         client = Mock()
         fixture = bundle_fixture()
         client.get_secret_bundle.return_value.data = fixture
@@ -214,9 +221,14 @@ class SerendipityHomeContract(unittest.TestCase):
             retry=SimpleNamespace(NoneRetryStrategy=Mock()),
         )
         with patch.dict(sys.modules, {"oci": oci}):
-            self.assertIs(sync.read_bundle(FIXTURE_VAULT_SECRET_ID, "CURRENT"), fixture)
+            self.assertIs(sync.read_bundle(FIXTURE_VAULT_SECRET_ID), fixture)
         self.assertEqual(len(client.mock_calls), 1)
-        client.get_secret_bundle.assert_called_once_with(FIXTURE_VAULT_SECRET_ID, stage="CURRENT")
+        client.get_secret_bundle.assert_called_once_with(
+            FIXTURE_VAULT_SECRET_ID, version_number=1, retry_strategy=oci.retry.NoneRetryStrategy.return_value,
+        )
+        self.assertEqual(oci.secrets.SecretsClient.call_args.kwargs["service_endpoint"], f"https://{sync.OCI_HOST}")
+        self.assertFalse(client.base_client.session.trust_env)
+        self.assertEqual(client.base_client.session.max_redirects, 0)
         config = oci.secrets.SecretsClient.call_args.args[0]
         self.assertEqual(config["region"], "ap-chuncheon-1")
         self.assertEqual(config["key_file"], "/oci/signing-key.pem")
@@ -228,16 +240,19 @@ class SerendipityHomeContract(unittest.TestCase):
             response.__enter__.return_value = response
             with (patch.object(sync, "HTTPSConnection") as connect,
                   patch.object(sync.Path, "read_text", return_value="fixture-token"),
-                  patch.object(sync.ssl, "create_default_context")):
+                  patch.object(sync.ssl, "create_default_context") as tls):
                 connection = connect.return_value
                 connection.getresponse.return_value = response
-                payload = sync.make_patch(bundle_fixture(), FIXTURE_VAULT_SECRET_ID, FIXTURE_VERSION,
+                payload = sync.make_patch(bundle_fixture(), FIXTURE_VAULT_SECRET_ID,
                                           FIXTURE_KUBE_UID, FIXTURE_RESOURCE_VERSION)
                 if status == 200:
-                    sync.patch_secret(payload)
+                    sync.patch_secret(FIXTURE_API_PORT, payload)
                 else:
                     with self.assertRaises(RuntimeError):
-                        sync.patch_secret(payload)
+                        sync.patch_secret(FIXTURE_API_PORT, payload)
+                tls.assert_called_once_with(cafile="/kube-api/ca.crt")
+                connect.assert_called_once_with(sync.KUBE_HOST, port=FIXTURE_API_PORT,
+                                                timeout=10, context=tls.return_value)
                 connection.request.assert_called_once()
                 request = connection.request.call_args
                 self.assertEqual(request.args, ("PATCH", "/api/v1/namespaces/devhub/secrets/devhub-serendipity"))
@@ -258,11 +273,17 @@ class SerendipityHomeContract(unittest.TestCase):
         name = "devhub-serendipity-vault-sync"
         self.assertTrue(job["suspend"])
         self.assertEqual(job["backoffLimit"], 0)
+        self.assertEqual(job["podReplacementPolicy"], "Failed")
         self.assertEqual(pod["restartPolicy"], "Never")
         self.assertFalse(pod["automountServiceAccountToken"])
+        self.assertFalse(pod["hostNetwork"])
+        self.assertEqual(pod["dnsPolicy"], "None")
+        self.assertEqual(pod["dnsConfig"], {"nameservers": ["127.0.0.1"]})
+        self.assertEqual(pod["hostAliases"], [])
+        self.assertEqual(container["terminationMessagePolicy"], "File")
         self.assertFalse(by_kind["ServiceAccount"]["automountServiceAccountToken"])
         self.assertEqual(pod["serviceAccountName"], name)
-        self.assertEqual(container["args"], ["APPROVAL_REQUIRED", "0", "APPROVAL_REQUIRED", "APPROVAL_REQUIRED"])
+        self.assertEqual(container["args"], ["APPROVAL_REQUIRED"] * 4)
         self.assertTrue(container["securityContext"]["readOnlyRootFilesystem"])
         self.assertTrue(all(mount["readOnly"] for mount in container["volumeMounts"]))
         self.assertEqual(by_kind["Role"]["rules"], [
@@ -277,11 +298,90 @@ class SerendipityHomeContract(unittest.TestCase):
         self.assertEqual(volumes["oci"]["secret"]["secretName"], name + "-oci")
         self.assertEqual(volumes["kube-api"]["projected"]["sources"][0]["serviceAccountToken"]["expirationSeconds"], 600)
         self.assertEqual(volumes["script"]["configMap"]["name"], by_kind["ConfigMap"]["metadata"]["name"])
+        self.assertTrue(by_kind["ConfigMap"]["immutable"])
         self.assertEqual(by_kind["ConfigMap"]["data"]["sync.py"], (PREPARE / "vault-sync/sync.py").read_text())
         policy = by_kind["NetworkPolicy"]["spec"]
         self.assertEqual(policy["podSelector"]["matchLabels"], job["template"]["metadata"]["labels"])
         self.assertEqual(policy["ingress"], [])
         self.assertEqual(policy["egress"], [])
+
+    def render_operator(self, fixture, *, mode=0o600, symlink=False):
+        with TemporaryDirectory() as path:
+            approval = Path(path) / "approval.json"
+            approval.write_text(json.dumps(fixture))
+            approval.chmod(mode)
+            if symlink:
+                link = approval.with_suffix(".link")
+                link.symlink_to(approval)
+                approval = link
+            return subprocess.run(
+                [sys.executable, str(PREPARE / "render-vault-sync.py"), "--approval", str(approval)],
+                capture_output=True,
+            )
+
+    def test_operator_render_pins_two_routes_without_resuming_or_adding_resources(self):
+        result = self.render_operator(FIXTURE_RENDER)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        base = {d["kind"]: d for d in yaml_documents(render(PREPARE / "vault-sync"))}
+        approved = {d["kind"]: d for d in yaml_documents(result.stdout)}
+        self.assertEqual(set(approved), set(base))
+        self.assertTrue(all(d["metadata"]["namespace"] == "devhub" for d in approved.values()))
+        for kind in ("Role", "RoleBinding", "ServiceAccount", "ConfigMap"):
+            self.assertEqual(approved[kind], base[kind])
+        job = approved["Job"]["spec"]
+        self.assertTrue(job["suspend"])
+        pod = job["template"]["spec"]
+        self.assertEqual(pod["containers"][0]["args"], FIXTURE_APPROVAL)
+        self.assertEqual(pod["hostAliases"], [
+            {"ip": FIXTURE_RENDER["api_ip"], "hostnames": [sync.KUBE_HOST]},
+            {"ip": FIXTURE_RENDER["oci_ip"], "hostnames": [sync.OCI_HOST]},
+        ])
+        policy = approved["NetworkPolicy"]["spec"]
+        self.assertEqual(policy["ingress"], [])
+        self.assertEqual(policy["egress"], [
+            {"to": [{"ipBlock": {"cidr": FIXTURE_RENDER[ip] + "/32"}}],
+             "ports": [{"port": port, "protocol": "TCP"}]}
+            for ip, port in (("api_ip", FIXTURE_API_PORT), ("oci_ip", 443))
+        ])
+        self.assertEqual(policy["podSelector"]["matchLabels"], job["template"]["metadata"]["labels"])
+
+    def test_operator_render_rejects_unsafe_metadata_without_disclosing_it(self):
+        cases = (
+            ({**FIXTURE_RENDER, "oci_ip": "169.254.169.254"}, 0o600, False),
+            ({**FIXTURE_RENDER, "oci_ip": "224.0.0.8"}, 0o600, False),
+            ({**FIXTURE_RENDER, "oci_ip": "93.184.216.0/24"}, 0o600, False),
+            ({**FIXTURE_RENDER, "api_ip": "127.0.0.1"}, 0o600, False),
+            ({**FIXTURE_RENDER, "api_port": "53"}, 0o600, False),
+            ({**FIXTURE_RENDER, "rv": "APPROVAL_REQUIRED"}, 0o600, False),
+            ({**FIXTURE_RENDER, "source": "fixture-invalid"}, 0o600, False),
+            ({**FIXTURE_RENDER, "version": "2"}, 0o600, False),
+            (FIXTURE_RENDER, 0o644, False),
+            (FIXTURE_RENDER, 0o600, True),
+        )
+        for fixture, mode, symlink in cases:
+            result = self.render_operator(fixture, mode=mode, symlink=symlink)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, b"")
+            self.assertEqual(result.stderr, b"Render blocked: check protected approval metadata and local Kustomize\n")
+
+    def test_admission_example_is_fail_closed_without_widening_scope(self):
+        policy, binding = yaml_documents((PREPARE / "vault-sync-admission.yaml").read_bytes())
+        self.assertEqual(policy["kind"], "ValidatingAdmissionPolicy")
+        self.assertEqual(policy["spec"]["failurePolicy"], "Fail")
+        self.assertEqual(policy["spec"]["matchConstraints"]["resourceRules"], [{
+            "apiGroups": [""], "apiVersions": ["v1"], "operations": ["UPDATE"],
+            "resources": ["secrets"], "resourceNames": ["devhub-serendipity"], "scope": "Namespaced",
+        }])
+        self.assertIn("system:serviceaccount:devhub:devhub-serendipity-vault-sync",
+                      policy["spec"]["matchConditions"][0]["expression"])
+        expression, metadata = [rule["expression"] for rule in policy["spec"]["validations"]]
+        self.assertIn("object.data.size() == oldObject.data.size()", expression)
+        self.assertIn("object.data[k] == oldObject.data[k]", expression)
+        self.assertIn("object.metadata.resourceVersion == oldObject.metadata.resourceVersion", metadata)
+        self.assertEqual(binding["spec"]["validationActions"], ["Deny"])
+        self.assertEqual(binding["spec"]["matchResources"]["namespaceSelector"]["matchLabels"],
+                         {"kubernetes.io/metadata.name": "devhub"})
+        self.assertEqual(binding["spec"]["policyName"], policy["metadata"]["name"])
 
     def test_gateway_matches_ethos_and_workload_patch_consumes_one_key(self):
         self.assertEqual(render(PREPARE / "gateway"), render("apps/devhub-home/overlays/ethos-preparation"))

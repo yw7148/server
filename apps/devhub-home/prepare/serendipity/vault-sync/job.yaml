@@ -5,6 +5,7 @@ metadata:
 spec:
   suspend: true
   backoffLimit: 0
+  podReplacementPolicy: Failed
   activeDeadlineSeconds: 90
   ttlSecondsAfterFinished: 900
   template:
@@ -14,6 +15,11 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
+      hostNetwork: false
+      dnsPolicy: None
+      dnsConfig:
+        nameservers: ["127.0.0.1"]
+      hostAliases: []
       serviceAccountName: devhub-serendipity-vault-sync
       restartPolicy: Never
       securityContext:
@@ -26,9 +32,10 @@ spec:
       containers:
         - name: sync
           image: ghcr.io/oracle/oci-cli:20261104@sha256:9ecc89fffd09be2c9e1039132112f18b2ca1c9bf09bf01744070c1c42f6d848b
+          terminationMessagePolicy: File
           command: [/usr/bin/python3, -B, /sync/sync.py]
-          # Approved source OCID, CURRENT version, destination UID, destination resourceVersion.
-          args: [APPROVAL_REQUIRED, "0", APPROVAL_REQUIRED, APPROVAL_REQUIRED]
+          # Approved source OCID, destination UID, resourceVersion and API port.
+          args: [APPROVAL_REQUIRED, APPROVAL_REQUIRED, APPROVAL_REQUIRED, APPROVAL_REQUIRED]
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
