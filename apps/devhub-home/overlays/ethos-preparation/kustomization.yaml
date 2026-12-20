@@ -6,8 +6,8 @@ resources:
 
 images:
   - name: yw7148/gateway-server
-    newTag: 0.0.12
-    digest: sha256:110272ae65369faf6a73b93ce2490ecc76b1b6c18a547945dbe5d9ff8cabd6cd
+    newTag: 0.0.13
+    digest: sha256:cac5481c0f7533a694216c8873483e2cd4824b2c521d77c72db3c2e5ea0fd21b
 
 patches:
   - target:
