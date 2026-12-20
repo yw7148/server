@@ -67,7 +67,10 @@ def add_route(config):
                 and isinstance(rule.get("hostname", ""), str)
                 and (rule.get("path") is None or isinstance(rule["path"], str))
                 and rule["service"] != RELAY)
-    require(not rules[-1].get("hostname") and not rules[-1].get("path"))
+    require(rules[-1]["service"] == "http_status:404"
+            and not rules[-1].get("hostname") and not rules[-1].get("path"))
+    require(not any(rule.get("hostname") in (None, "", "*") and not rule.get("path")
+                    for rule in rules[:-1]))
     broad = [index for index, rule in enumerate(rules)
              if rule.get("hostname") == HOST and not rule.get("path")]
     require(len(broad) == 1)
@@ -110,12 +113,20 @@ def plan(approved, current):
 
 def verify(before, after):
     require(after.tunnel_id == before.tunnel_id and after.version == before.version + 1)
-    require(same_config(after.config, add_route(before.config)))
+    expected = add_route(before.config)
+    if same_config(after.config, expected):
+        return
+    # The API can materialize an omitted originRequest as an empty object.
+    # Only the newly inserted route may use the alternate representation.
+    inserted = next(rule for rule in expected["ingress"] if rule["service"] == RELAY)
+    require("originRequest" not in inserted)
+    inserted["originRequest"] = {}
+    require(same_config(after.config, expected))
 
 
 def rollback(before, applied, current):
     verify(before, applied)
-    require(same_snapshot(current, applied))
+    verify(before, current)
     return {"config": deepcopy(before.config)}
 
 

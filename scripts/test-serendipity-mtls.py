@@ -213,6 +213,63 @@ class Tunnel(unittest.TestCase):
                          {"config": self.baseline})
         TUNNEL["verify_rollback"](base, applied, self.snapshot(deepcopy(self.baseline), 43))
 
+    def test_empty_origin_request_equivalence_is_limited_to_the_inserted_rule(self):
+        baseline = deepcopy(self.baseline)
+        baseline["ingress"][1]["originRequest"].pop("access")
+        baseline["ingress"][-1]["originRequest"] = {}
+        before = self.snapshot(baseline)
+        planned = TUNNEL["plan"](before, before)["config"]
+        self.assertNotIn("originRequest", planned["ingress"][1])
+        self.assertEqual(planned["ingress"][2:], baseline["ingress"][1:])
+        materialized = deepcopy(planned)
+        materialized["ingress"][1]["originRequest"] = {}
+        omits, empty = (self.snapshot(config, 42) for config in (planned, materialized))
+        TUNNEL["verify"](before, empty)
+        for recorded, fresh in ((omits, empty), (empty, omits), (empty, empty)):
+            candidate = TUNNEL["rollback"](before, recorded, fresh)
+            self.assertEqual(candidate, {"config": baseline})
+            TUNNEL["verify_rollback"](before, recorded, self.snapshot(candidate["config"], 43))
+
+        # No normalization of the original rules, defaults or restored baseline.
+        for alter in (
+            lambda c: c["ingress"][0].update(originRequest={}),
+            lambda c: c["ingress"][1].update(originRequest=None),
+            lambda c: c["ingress"][1].update(originRequest=[]),
+            lambda c: c["ingress"][1].update(originRequest={"httpHostHeader": TUNNEL["HOST"]}),
+            lambda c: c["ingress"][1].update(unexpected=True),
+            lambda c: c["ingress"][2].pop("originRequest"),
+            lambda c: c["ingress"][-1].pop("originRequest"),
+            lambda c: c["originRequest"].update(connectTimeout="13s"),
+        ):
+            changed = deepcopy(materialized)
+            alter(changed)
+            self.assertNotEqual(changed, materialized)
+            with self.assertRaises(ValueError):
+                TUNNEL["verify"](before, self.snapshot(changed, 42))
+            with self.assertRaises(ValueError):
+                TUNNEL["rollback"](before, empty, self.snapshot(changed, 42))
+        with self.assertRaises(ValueError):
+            TUNNEL["rollback"](before, empty, self.snapshot(materialized, 43))
+        restore_drift = deepcopy(baseline)
+        restore_drift["ingress"][-1].pop("originRequest")
+        with self.assertRaises(ValueError):
+            TUNNEL["verify_rollback"](before, empty, self.snapshot(restore_drift, 43))
+        self.assertEqual(materialized["ingress"][1]["originRequest"], {})
+        self.assertNotIn("originRequest", planned["ingress"][1])
+
+    def test_nonempty_origin_request_cannot_be_dropped_or_normalized(self):
+        before = self.snapshot()
+        planned = TUNNEL["plan"](before, before)["config"]
+        expected = self.snapshot(planned, 42)
+        self.assertEqual(planned["ingress"][1]["originRequest"], {"access": {"required": True}})
+        for override in ({}, {"access": {}}, {"access": {"required": False}}):
+            changed = deepcopy(planned)
+            changed["ingress"][1]["originRequest"] = override
+            with self.assertRaises(ValueError):
+                TUNNEL["verify"](before, self.snapshot(changed, 42))
+            with self.assertRaises(ValueError):
+                TUNNEL["rollback"](before, expected, self.snapshot(changed, 42))
+
     def test_refuses_drift_versions_or_unexpected_hosts_and_origins(self):
         before = self.snapshot()
         changed = TUNNEL["plan"](before, before)["config"]
@@ -234,6 +291,9 @@ class Tunnel(unittest.TestCase):
             lambda c: c["ingress"][1]["originRequest"].update(httpHostHeader="another.invalid"),
             lambda c: c["originRequest"].update(httpHostHeader=TUNNEL["HOST"]),
             lambda c: c["ingress"].pop(),
+            lambda c: c["ingress"][-1].update(service="http_status:200"),
+            lambda c: c["ingress"][-1].update(hostname="fixture.invalid"),
+            lambda c: c["ingress"].insert(2, {"service": "http_status:403"}),
         ):
             fixture = deepcopy(self.baseline)
             edit(fixture)
