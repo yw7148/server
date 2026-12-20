@@ -26,15 +26,3 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: devhub-serendipity-vault-sync
----
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: devhub-serendipity-vault-sync
-spec:
-  podSelector:
-    matchLabels:
-      app.kubernetes.io/name: devhub-serendipity-vault-sync
-  policyTypes: [Ingress, Egress]
-  ingress: []
-  egress: []
