@@ -4,12 +4,3 @@ namespace: devhub
 
 resources:
   - access.yaml
-  - job.yaml
-
-generatorOptions:
-  immutable: true
-
-configMapGenerator:
-  - name: devhub-serendipity-vault-sync
-    files:
-      - sync.py

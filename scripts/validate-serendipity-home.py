@@ -2,10 +2,12 @@
 """Exercise the IAM and Secret patch contract with local fixtures only."""
 
 import base64
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from copy import deepcopy
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -29,13 +31,19 @@ FIXTURE_LEGACY_SECRET_ID = "ocid1.vaultsecret.oc1.ap-chuncheon-1.syntheticmanage
 FIXTURE_KUBE_UID = "10000000-0000-4000-8000-000000000001"
 FIXTURE_RESOURCE_VERSION = "123"
 FIXTURE_VERSION = 1
-FIXTURE_API_PORT = 6443
 FIXTURE_VALUE = b"sk-fixture-serendipity-test-only"
 FIXTURE_ENCODED = base64.b64encode(FIXTURE_VALUE).decode("ascii")
-FIXTURE_APPROVAL = [FIXTURE_VAULT_SECRET_ID, FIXTURE_KUBE_UID, FIXTURE_RESOURCE_VERSION, str(FIXTURE_API_PORT)]
-FIXTURE_RENDER = dict(zip(("source", "uid", "rv", "api_port"), FIXTURE_APPROVAL))
-# Numeric examples for local rendering only. Neither endpoint is contacted.
-FIXTURE_RENDER.update(api_ip="192.168.123.17", oci_ip="93.184.216.34")
+FIXTURE_SERVICE_ACCOUNT_UID = "10000000-0000-4000-8000-000000000002"
+FIXTURE_TIME = 100
+FIXTURE_HOST = "fixture-operator"
+FIXTURE_RUN = "run-fixture"
+FIXTURE_PRIVATE_KEY = b"synthetic-non-key"
+FIXTURE_APPROVAL = {
+    "uid": FIXTURE_KUBE_UID, "resource_version": FIXTURE_RESOURCE_VERSION,
+    "api_ip": "192.168.123.17", "api_port": 6443, "token_issuer": "fixture-issuer",
+    "token_audience": "fixture-api", "service_account_uid": FIXTURE_SERVICE_ACCOUNT_UID,
+    "expires_at": FIXTURE_TIME + 120, "verified": {proof: True for proof in sync.PROOFS},
+}
 
 METADATA_PERMISSIONS = {
     "SECRET_INSPECT",
@@ -94,6 +102,87 @@ def yaml_documents(content):
     return json.loads(result)
 
 
+def empty_secret():
+    return {
+        "metadata": {"name": sync.SECRET, "namespace": sync.NAMESPACE, "uid": FIXTURE_KUBE_UID,
+                     "resourceVersion": FIXTURE_RESOURCE_VERSION},
+        "type": "Opaque", "data": {sync.DESTINATION_KEY: ""},
+    }
+
+
+def atomic_patch(document, operations):
+    # Evaluate against an isolated copy. Losing a test leaves the input unchanged.
+    document = deepcopy(document)
+    for step in operations:
+        *parents, key = step["path"].split("/")[1:]
+        target = document
+        for part in parents:
+            target = target[part]
+        if step["op"] == "test":
+            if target[key] != step["value"]:
+                raise ValueError("synthetic atomic patch rejected")
+        elif step["op"] == "replace":
+            target[key] = step["value"]
+        else:
+            raise AssertionError("unexpected patch operation")
+    return document
+
+
+def fixture_binding():
+    return {"hostname": FIXTURE_HOST, "uid": os.getuid(), "key_path": ".fixture-oci/key.pem",
+            "tenancy": "ocid1.tenancy.oc1..syntheticfixtureonly",
+            "user": "ocid1.user.oc1..syntheticfixtureonly", "fingerprint": ":".join(["ab"] * 16),
+            "source": FIXTURE_VAULT_SECRET_ID}
+
+
+def fixture_token(**claims):
+    data = {"sub": f"system:serviceaccount:{sync.NAMESPACE}:{sync.ACCOUNT}",
+            "iss": "fixture-issuer", "aud": ["fixture-api"], "iat": FIXTURE_TIME - 1,
+            "nbf": FIXTURE_TIME - 1, "exp": FIXTURE_TIME + 120,
+            "kubernetes.io": {"namespace": sync.NAMESPACE,
+                              "serviceaccount": {"name": sync.ACCOUNT, "uid": FIXTURE_SERVICE_ACCOUNT_UID}},
+            **claims}
+    payload = base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+    return f"fixture-header.{payload}.fixture-signature"
+
+
+def protected_write(path, value):
+    path.write_bytes(value if isinstance(value, bytes) else value.encode())
+    path.chmod(0o600)
+
+
+def symlink_fixture(path, target):
+    path.unlink()
+    path.symlink_to(target)
+
+
+@contextmanager
+def fixture_home(approval=FIXTURE_APPROVAL):
+    with TemporaryDirectory() as path:
+        root = Path(path)
+        control = root / sync.CONTROL
+        run = control / FIXTURE_RUN
+        keys = root / ".fixture-oci"
+        control.mkdir(mode=0o700)
+        run.mkdir(mode=0o700)
+        keys.mkdir(mode=0o700)
+        protected_write(control / "binding.json", json.dumps(fixture_binding()))
+        protected_write(run / "approval.json", json.dumps(approval))
+        protected_write(run / "token", fixture_token())
+        protected_write(run / "kube-ca.pem", "synthetic-ca")
+        protected_write(keys / "key.pem", FIXTURE_PRIVATE_KEY)
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            yield fd, root
+        finally:
+            os.close(fd)
+
+
+def invoke(home, fetch, write):
+    with patch.object(sync.ssl, "SSLContext"):
+        return sync.sync_once(home, os.getuid(), FIXTURE_HOST, FIXTURE_RUN, fetch, write, lambda: FIXTURE_TIME)
+
+
 class SerendipityHomeContract(unittest.TestCase):
     def test_legacy_metadata_and_targetless_list_still_work(self):
         for permission in METADATA_PERMISSIONS:
@@ -137,34 +226,49 @@ class SerendipityHomeContract(unittest.TestCase):
         self.assertFalse(existing_inventory_matches(managed | {"unexpected"}, managed))
         self.assertFalse(existing_inventory_matches(managed | {VAULT_NAME}, managed | {VAULT_NAME}))
 
-    def test_suspended_template_arguments_stop_before_network(self):
-        fetch, write = Mock(), Mock()
-        with redirect_stderr(io.StringIO()):
-            self.assertEqual(sync.run(["APPROVAL_REQUIRED"] * 4,
-                                      fetch, write), 1)
-        fetch.assert_not_called()
-        write.assert_not_called()
-
-    def test_patch_has_only_preconditions_and_one_data_replacement(self):
-        fetch, write = Mock(return_value=bundle_fixture()), Mock()
-        output, errors = io.StringIO(), io.StringIO()
-        with redirect_stdout(output), redirect_stderr(errors):
-            self.assertEqual(sync.run(FIXTURE_APPROVAL, fetch, write), 0)
-        fetch.assert_called_once_with(FIXTURE_VAULT_SECRET_ID)
-        write.assert_called_once_with(FIXTURE_API_PORT, [
+    def test_checked_patch_changes_only_the_existing_empty_entry(self):
+        payload = sync.make_patch(bundle_fixture(), FIXTURE_VAULT_SECRET_ID, FIXTURE_APPROVAL)
+        self.assertEqual(payload, [
+            {"op": "test", "path": "/metadata/name", "value": sync.SECRET},
+            {"op": "test", "path": "/metadata/namespace", "value": sync.NAMESPACE},
             {"op": "test", "path": "/metadata/uid", "value": FIXTURE_KUBE_UID},
             {"op": "test", "path": "/metadata/resourceVersion", "value": FIXTURE_RESOURCE_VERSION},
-            {"op": "replace", "path": "/data/SERENDIPITY_OPENAI_SERVICE_KEY", "value": FIXTURE_ENCODED},
+            {"op": "test", "path": "/type", "value": "Opaque"},
+            {"op": "test", "path": "/data", "value": {sync.DESTINATION_KEY: ""}},
+            {"op": "replace", "path": f"/data/{sync.DESTINATION_KEY}", "value": FIXTURE_ENCODED},
         ])
-        self.assertEqual(output.getvalue(), "Sync confirmed\n")
-        self.assertEqual(errors.getvalue(), "")
+        before = empty_secret()
+        after = atomic_patch(before, payload)
+        self.assertEqual(after, {**before, "data": {sync.DESTINATION_KEY: FIXTURE_ENCODED}})
+        self.assertEqual(before["data"], {sync.DESTINATION_KEY: ""})
 
-    def test_unapproved_source_and_invalid_value_do_not_write(self):
+    def test_missing_extra_populated_stale_and_wrong_target_all_preserve_previous_state(self):
+        for change in (
+            lambda obj: obj.pop("data"),
+            lambda obj: obj.update(data={}),
+            lambda obj: obj["data"].update(extra=""),
+            lambda obj: obj["data"].update({sync.DESTINATION_KEY: "previous-fixture"}),
+            lambda obj: obj["metadata"].update(uid=FIXTURE_SERVICE_ACCOUNT_UID),
+            lambda obj: obj["metadata"].update(resourceVersion="124"),
+            lambda obj: obj["metadata"].update(namespace="fixture"),
+            lambda obj: obj["metadata"].update(name="fixture"),
+            lambda obj: obj.update(type="kubernetes.io/tls"),
+        ):
+            with self.subTest(case=change.__code__.co_firstlineno):
+                document = empty_secret()
+                change(document)
+                original = deepcopy(document)
+                payload = sync.make_patch(bundle_fixture(), FIXTURE_VAULT_SECRET_ID, FIXTURE_APPROVAL)
+                with self.assertRaises((KeyError, ValueError)):
+                    atomic_patch(document, payload)
+                self.assertEqual(document, original)
+
+    def test_unapproved_source_version_and_invalid_value_are_rejected(self):
         for bundle in (
             bundle_fixture(source="fixture-unrelated-id"),
             bundle_fixture(stages=("PREVIOUS",)),
             bundle_fixture(stages="NOT_CURRENT"),
-            bundle_fixture(version=FIXTURE_VERSION + 1),
+            bundle_fixture(version=2),
             bundle_fixture(version=True),
             bundle_fixture(content_type="UNKNOWN"),
             bundle_fixture(""),
@@ -173,215 +277,220 @@ class SerendipityHomeContract(unittest.TestCase):
             bundle_fixture(base64.b64encode(b"sk-admin-synthetic-test-value").decode()),
             bundle_fixture("a" * 4097),
         ):
-            write = Mock()
-            with redirect_stderr(io.StringIO()):
-                self.assertEqual(sync.run(FIXTURE_APPROVAL, Mock(return_value=bundle), write), 1)
-            write.assert_not_called()
+            with self.assertRaises(ValueError):
+                sync.make_patch(bundle, FIXTURE_VAULT_SECRET_ID, FIXTURE_APPROVAL)
 
-    def test_failed_requests_hide_exception_details(self):
-        failure = RuntimeError(FIXTURE_ENCODED + FIXTURE_VALUE.decode())
-        for fail_source in (True, False):
-            fetch = Mock(side_effect=failure) if fail_source else Mock(return_value=bundle_fixture())
-            write = Mock(side_effect=failure)
-            errors = io.StringIO()
-            with redirect_stderr(errors):
-                self.assertEqual(sync.run(FIXTURE_APPROVAL, fetch, write), 1)
-            if fail_source:
-                write.assert_not_called()
-            self.assertNotIn(FIXTURE_ENCODED, errors.getvalue())
-            self.assertNotIn(FIXTURE_VALUE.decode(), errors.getvalue())
-
-    def test_stale_target_rejects_atomic_patch_without_overwriting(self):
-        for uid, version in ((FIXTURE_KUBE_UID, "124"), ("replacement-fixture", FIXTURE_RESOURCE_VERSION)):
-            document = {"metadata": {"uid": uid, "resourceVersion": version},
-                        "data": {sync.DESTINATION_KEY: "previous-fixture"}}
-
-            def write(port, payload):
-                for item in payload:
-                    _, field, key = item["path"].split("/")
-                    if item["op"] == "test" and document[field][key] != item["value"]:
-                        raise RuntimeError("Stale destination")
-                    if item["op"] == "replace":
-                        document[field][key] = item["value"]
-
-            with redirect_stderr(io.StringIO()):
-                self.assertEqual(sync.run(FIXTURE_APPROVAL, Mock(return_value=bundle_fixture()), write), 1)
-            self.assertEqual(document["data"][sync.DESTINATION_KEY], "previous-fixture")
-
-    def test_vault_adapter_pins_endpoint_version_and_transport(self):
+    def test_vault_adapter_uses_only_the_bound_key_identity_and_fixed_endpoint(self):
         client = Mock()
         fixture = bundle_fixture()
         client.get_secret_bundle.return_value.data = fixture
         oci = SimpleNamespace(
-            config=SimpleNamespace(from_file=Mock(return_value={
-                "user": "fixture-user", "tenancy": "fixture-tenancy", "fingerprint": "fixture-fingerprint",
-                "key_file": "untrusted-path", "region": "untrusted-region",
-            })),
+            signer=SimpleNamespace(Signer=Mock()),
+            config=SimpleNamespace(from_file=Mock(side_effect=AssertionError("config lookup forbidden"))),
             secrets=SimpleNamespace(SecretsClient=Mock(return_value=client)),
             retry=SimpleNamespace(NoneRetryStrategy=Mock()),
         )
+        binding = fixture_binding()
         with patch.dict(sys.modules, {"oci": oci}):
-            self.assertIs(sync.read_bundle(FIXTURE_VAULT_SECRET_ID), fixture)
-        self.assertEqual(len(client.mock_calls), 1)
+            self.assertIs(sync.bundle_content(binding, FIXTURE_PRIVATE_KEY), fixture)
+        oci.config.from_file.assert_not_called()
+        oci.signer.Signer.assert_called_once_with(
+            binding["tenancy"], binding["user"], binding["fingerprint"],
+            private_key_file_location=None, private_key_content=FIXTURE_PRIVATE_KEY,
+        )
         client.get_secret_bundle.assert_called_once_with(
             FIXTURE_VAULT_SECRET_ID, version_number=1, retry_strategy=oci.retry.NoneRetryStrategy.return_value,
         )
-        self.assertEqual(oci.secrets.SecretsClient.call_args.kwargs["service_endpoint"], f"https://{sync.OCI_HOST}")
+        adapter = oci.secrets.SecretsClient.call_args
+        self.assertIs(adapter.kwargs["signer"], oci.signer.Signer.return_value)
+        self.assertEqual(adapter.kwargs["service_endpoint"], f"https://{sync.OCI_HOST}")
         self.assertFalse(client.base_client.session.trust_env)
         self.assertEqual(client.base_client.session.max_redirects, 0)
-        config = oci.secrets.SecretsClient.call_args.args[0]
-        self.assertEqual(config["region"], "ap-chuncheon-1")
-        self.assertEqual(config["key_file"], "/oci/signing-key.pem")
-        self.assertFalse(config["log_requests"])
+        client.base_client.session.close.assert_called_once()
+        self.assertFalse(adapter.args[0]["log_requests"])
 
-    def test_kube_adapter_patches_one_object_and_never_reads_response(self):
-        for status in (200, 307, 403, 404, 409, 422, 500):
-            response = MagicMock(status=status)
-            response.__enter__.return_value = response
-            with (patch.object(sync, "HTTPSConnection") as connect,
-                  patch.object(sync.Path, "read_text", return_value="fixture-token"),
-                  patch.object(sync.ssl, "create_default_context") as tls):
+    def test_api_dials_the_selected_ip_and_keeps_the_tls_hostname(self):
+        tls = Mock()
+        conn = sync.PrivateAPIConnection(FIXTURE_APPROVAL["api_ip"], FIXTURE_APPROVAL["api_port"], tls)
+        with patch.object(sync.socket, "create_connection") as dial:
+            conn.connect()
+            dial.assert_called_once_with((FIXTURE_APPROVAL["api_ip"], FIXTURE_APPROVAL["api_port"]), timeout=10)
+            tls.wrap_socket.assert_called_once_with(dial.return_value, server_hostname=sync.KUBE_HOST)
+        self.assertEqual(conn.host, sync.KUBE_HOST)
+
+    def test_api_only_expects_metadata_and_never_reads_a_response_body(self):
+        for status, media, succeeds in (
+            (200, sync.METADATA, True), (200, "application/json", True),
+            (200, "application/json;as=Secret;g=core;v=v1", False),
+            (200, "text/html", False), (200, "", False),
+            (302, sync.METADATA, False), (401, "", False), (403, "", False), (406, "", False),
+            (409, "", False), (422, "", False), (500, "", False),
+        ):
+            with self.subTest(status=status, media=media), patch.object(sync, "PrivateAPIConnection") as connect:
+                response = MagicMock(status=status)
+                response.getheader.return_value = media
+                response.read.side_effect = AssertionError(FIXTURE_ENCODED)
+                response.__enter__.return_value = response
                 connection = connect.return_value
                 connection.getresponse.return_value = response
-                payload = sync.make_patch(bundle_fixture(), FIXTURE_VAULT_SECRET_ID,
-                                          FIXTURE_KUBE_UID, FIXTURE_RESOURCE_VERSION)
-                if status == 200:
-                    sync.patch_secret(FIXTURE_API_PORT, payload)
+                payload = sync.make_patch(bundle_fixture(), FIXTURE_VAULT_SECRET_ID, FIXTURE_APPROVAL)
+                if succeeds:
+                    sync.patch_secret(FIXTURE_APPROVAL, Mock(), "token-fixture", payload)
                 else:
-                    with self.assertRaises(RuntimeError):
-                        sync.patch_secret(FIXTURE_API_PORT, payload)
-                tls.assert_called_once_with(cafile="/kube-api/ca.crt")
-                connect.assert_called_once_with(sync.KUBE_HOST, port=FIXTURE_API_PORT,
-                                                timeout=10, context=tls.return_value)
+                    with self.assertRaises(ValueError):
+                        sync.patch_secret(FIXTURE_APPROVAL, Mock(), "token-fixture", payload)
                 connection.request.assert_called_once()
                 request = connection.request.call_args
-                self.assertEqual(request.args, ("PATCH", "/api/v1/namespaces/devhub/secrets/devhub-serendipity"))
+                self.assertEqual(request.args, ("PATCH", sync.DESTINATION))
                 self.assertEqual(json.loads(request.kwargs["body"]), payload)
-                self.assertEqual(request.kwargs["headers"]["Content-Type"], "application/json-patch+json")
+                self.assertEqual(request.kwargs["headers"], {
+                    "Authorization": "Bearer token-fixture",
+                    "Content-Type": "application/json-patch+json",
+                    "Accept": sync.METADATA,
+                })
                 response.read.assert_not_called()
                 connection.close.assert_called_once()
 
-    def test_sync_manifests_are_inert_and_namespaced(self):
-        documents = yaml_documents(render(PREPARE / "vault-sync"))
-        self.assertCountEqual([item["kind"] for item in documents],
-                              ["Job", "ConfigMap", "Role", "RoleBinding", "ServiceAccount", "NetworkPolicy"])
-        self.assertTrue(all(item["metadata"]["namespace"] == "devhub" for item in documents))
-        by_kind = {item["kind"]: item for item in documents}
-        job = by_kind["Job"]["spec"]
-        pod = job["template"]["spec"]
-        container, = pod["containers"]
-        name = "devhub-serendipity-vault-sync"
-        self.assertTrue(job["suspend"])
-        self.assertEqual(job["backoffLimit"], 0)
-        self.assertEqual(job["podReplacementPolicy"], "Failed")
-        self.assertEqual(pod["restartPolicy"], "Never")
-        self.assertFalse(pod["automountServiceAccountToken"])
-        self.assertFalse(pod["hostNetwork"])
-        self.assertEqual(pod["dnsPolicy"], "None")
-        self.assertEqual(pod["dnsConfig"], {"nameservers": ["127.0.0.1"]})
-        self.assertEqual(pod["hostAliases"], [])
-        self.assertEqual(container["terminationMessagePolicy"], "File")
+    def test_host_execution_requires_isolated_environment(self):
+        sync.locked_environment({"PATH": "/usr/bin:/bin", "LC_ALL": "C"}, True)
+        for environment, isolated in (
+            ({}, False), ({"KUBECONFIG": "fixture"}, True), ({"OCI_CLI_CONFIG_FILE": "fixture"}, True),
+            ({"OCI_RESOURCE_PRINCIPAL_VERSION": "fixture"}, True), ({"HTTPS_PROXY": "fixture"}, True),
+            ({"PYTHONPATH": "fixture"}, True), ({"SSL_CERT_FILE": "fixture"}, True),
+        ):
+            with self.assertRaises(ValueError):
+                sync.locked_environment(environment, isolated)
+
+    def test_removed_job_arguments_are_rejected_without_echo(self):
+        errors = io.StringIO()
+        with redirect_stderr(errors):
+            self.assertEqual(sync.main([FIXTURE_VAULT_SECRET_ID, "1", FIXTURE_KUBE_UID, FIXTURE_ENCODED]), 1)
+        self.assertEqual(errors.getvalue(), "Sync blocked: local execution precondition failed\n")
+
+    def test_token_claims_require_one_short_lived_api_identity(self):
+        self.assertEqual(sync.check_token(fixture_token(), FIXTURE_APPROVAL, FIXTURE_TIME), FIXTURE_TIME + 120)
+        for claim in (
+            {"sub": "fixture-admin"}, {"iss": "fixture-other-issuer"}, {"aud": ["fixture-api", "other"]},
+            {"exp": FIXTURE_TIME + 901}, {"exp": FIXTURE_TIME + 1}, {"nbf": FIXTURE_TIME + 1},
+            {"iat": True}, {"kubernetes.io": {"namespace": "different", "serviceaccount": {}}},
+        ):
+            with self.assertRaises(ValueError):
+                sync.check_token(fixture_token(**claim), FIXTURE_APPROVAL, FIXTURE_TIME)
+
+    def test_owner_binding_refuses_different_host_uid_and_key_path(self):
+        protected = fixture_binding()
+        self.assertEqual(sync.validate_binding(protected, os.getuid(), FIXTURE_HOST), [".fixture-oci", "key.pem"])
+        for binding in (
+            {**protected, "hostname": "other-host"},
+            {**protected, "uid": os.getuid() + 1},
+            {**protected, "key_path": "/tmp/fixture"},
+            {**protected, "key_path": ".fixture-oci/../key"},
+            {**protected, "key_path": f"{sync.CONTROL}/{FIXTURE_RUN}/key.pem"},
+        ):
+            with self.assertRaises(ValueError):
+                sync.validate_binding(binding, os.getuid(), FIXTURE_HOST)
+
+    def test_proofs_are_required_before_a_bundle_or_patch_or_key_read(self):
+        for proof in sorted(sync.PROOFS):
+            for verified in (
+                {k: v for k, v in FIXTURE_APPROVAL["verified"].items() if k != proof},
+                {**FIXTURE_APPROVAL["verified"], proof: False},
+            ):
+                with self.subTest(proof=proof, complete=len(verified) == len(sync.PROOFS)):
+                    with fixture_home({**FIXTURE_APPROVAL, "verified": verified}) as (home, _):
+                        fetch, write = Mock(), Mock()
+                        with patch.object(sync, "read_regular", wraps=sync.read_regular) as read:
+                            self.assertIn("precondition", invoke(home, fetch, write))
+                        self.assertEqual([c.args[1] for c in read.call_args_list], ["binding.json", "approval.json"])
+                        fetch.assert_not_called()
+                        write.assert_not_called()
+
+    def test_unsafe_file_paths_permissions_and_token_stop_before_network(self):
+        for change in (
+            lambda root: (root / ".fixture-oci/key.pem").chmod(0o644),
+            lambda root: (root / ".fixture-oci").chmod(0o770),
+            lambda root: (root / sync.CONTROL).chmod(0o750),
+            lambda root: symlink_fixture(root / ".fixture-oci/key.pem", root / sync.CONTROL / "binding.json"),
+            lambda root: symlink_fixture(root / sync.CONTROL / FIXTURE_RUN / "token", root / sync.CONTROL / "binding.json"),
+            lambda root: symlink_fixture(root / sync.CONTROL / FIXTURE_RUN / "approval.json", root / sync.CONTROL / "binding.json"),
+            lambda root: protected_write(root / sync.CONTROL / FIXTURE_RUN / "token", fixture_token(sub="fixture-admin")),
+        ):
+            with self.subTest(case=change.__code__.co_firstlineno), fixture_home() as (home, root):
+                change(root)
+                fetch, write = Mock(), Mock()
+                self.assertIn("precondition", invoke(home, fetch, write))
+                fetch.assert_not_called()
+                write.assert_not_called()
+
+    def test_ambiguous_or_stale_approval_is_refused_before_network(self):
+        with fixture_home() as (home, root):
+            path = root / sync.CONTROL / FIXTURE_RUN / "approval.json"
+            document = path.read_text()
+            protected_write(path, document[:-1] + ', "expires_at": 220}')
+            fetch, write = Mock(), Mock()
+            self.assertIn("precondition", invoke(home, fetch, write))
+            self.assertIn("precondition", sync.sync_once(home, os.getuid(), FIXTURE_HOST,
+                                                        "../fixture", fetch, write))
+            fetch.assert_not_called()
+            write.assert_not_called()
+        with fixture_home({**FIXTURE_APPROVAL, "expires_at": FIXTURE_TIME + 5}) as (home, _):
+            fetch, write = Mock(), Mock()
+            self.assertIn("precondition", invoke(home, fetch, write))
+            fetch.assert_not_called()
+            write.assert_not_called()
+
+    def test_single_use_and_no_secret_or_error_body_output(self):
+        failure = RuntimeError(FIXTURE_PRIVATE_KEY.decode() + FIXTURE_ENCODED)
+        for break_at in ("source", "patch", "success"):
+            with self.subTest(break_at=break_at), fixture_home() as (home, root):
+                fetch = Mock(return_value=bundle_fixture(), side_effect=failure if break_at == "source" else None)
+                write = Mock(side_effect=failure if break_at == "patch" else None)
+                output, errors = io.StringIO(), io.StringIO()
+                with redirect_stdout(output), redirect_stderr(errors):
+                    first = invoke(home, fetch, write)
+                    second = invoke(home, fetch, write)
+                if break_at == "success":
+                    self.assertIsNone(first)
+                else:
+                    self.assertIn("Sync", first)
+                self.assertIn("precondition", second)
+                fetch.assert_called_once_with(fixture_binding(), FIXTURE_PRIVATE_KEY)
+                self.assertEqual(write.call_count, 0 if break_at == "source" else 1)
+                self.assertEqual(output.getvalue(), "")
+                self.assertEqual(errors.getvalue(), "")
+                self.assertNotIn(FIXTURE_ENCODED, (first or "") + second)
+                if write.called:
+                    self.assertEqual(write.call_args.args[2], fixture_token())
+                self.assertEqual((root / sync.CONTROL / FIXTURE_RUN / "consumed").stat().st_size, 0)
+                self.assertEqual((root / ".fixture-oci/key.pem").read_bytes(), FIXTURE_PRIVATE_KEY)
+
+    def test_expiry_during_oci_read_never_sends_patch(self):
+        with fixture_home() as (home, _):
+            fetch, write = Mock(return_value=bundle_fixture()), Mock()
+            with patch.object(sync.ssl, "SSLContext"):
+                result = sync.sync_once(home, os.getuid(), FIXTURE_HOST, FIXTURE_RUN, fetch, write,
+                                        Mock(side_effect=[FIXTURE_TIME, FIXTURE_TIME, FIXTURE_TIME + 115]))
+            self.assertIn("run window", result)
+            fetch.assert_called_once()
+            write.assert_not_called()
+
+    def test_only_the_three_namespaced_access_objects_render(self):
+        docs = yaml_documents(render(PREPARE / "vault-sync"))
+        self.assertCountEqual([o["kind"] for o in docs], ["Role", "RoleBinding", "ServiceAccount"])
+        self.assertTrue(all(o["metadata"]["namespace"] == sync.NAMESPACE for o in docs))
+        by_kind = {o["kind"]: o for o in docs}
+        self.assertTrue(all(o["metadata"]["name"] == sync.ACCOUNT for o in docs))
         self.assertFalse(by_kind["ServiceAccount"]["automountServiceAccountToken"])
-        self.assertEqual(pod["serviceAccountName"], name)
-        self.assertEqual(container["args"], ["APPROVAL_REQUIRED"] * 4)
-        self.assertTrue(container["securityContext"]["readOnlyRootFilesystem"])
-        self.assertTrue(all(mount["readOnly"] for mount in container["volumeMounts"]))
-        self.assertEqual(by_kind["Role"]["rules"], [
-            {"apiGroups": [""], "resources": ["secrets"], "resourceNames": ["devhub-serendipity"], "verbs": ["patch"]},
-        ])
-        self.assertEqual(by_kind["RoleBinding"]["roleRef"]["kind"], "Role")
-        self.assertEqual(by_kind["RoleBinding"]["roleRef"]["name"], name)
-        self.assertEqual(by_kind["RoleBinding"]["subjects"],
-                         [{"kind": "ServiceAccount", "namespace": "devhub", "name": name}])
-        volumes = {volume["name"]: volume for volume in pod["volumes"]}
-        self.assertCountEqual(volumes, ["script", "oci", "kube-api"])
-        self.assertEqual(volumes["oci"]["secret"]["secretName"], name + "-oci")
-        self.assertEqual(volumes["kube-api"]["projected"]["sources"][0]["serviceAccountToken"]["expirationSeconds"], 600)
-        self.assertEqual(volumes["script"]["configMap"]["name"], by_kind["ConfigMap"]["metadata"]["name"])
-        self.assertTrue(by_kind["ConfigMap"]["immutable"])
-        self.assertEqual(by_kind["ConfigMap"]["data"]["sync.py"], (PREPARE / "vault-sync/sync.py").read_text())
-        policy = by_kind["NetworkPolicy"]["spec"]
-        self.assertEqual(policy["podSelector"]["matchLabels"], job["template"]["metadata"]["labels"])
-        self.assertEqual(policy["ingress"], [])
-        self.assertEqual(policy["egress"], [])
-
-    def render_operator(self, fixture, *, mode=0o600, symlink=False):
-        with TemporaryDirectory() as path:
-            approval = Path(path) / "approval.json"
-            approval.write_text(json.dumps(fixture))
-            approval.chmod(mode)
-            if symlink:
-                link = approval.with_suffix(".link")
-                link.symlink_to(approval)
-                approval = link
-            return subprocess.run(
-                [sys.executable, str(PREPARE / "render-vault-sync.py"), "--approval", str(approval)],
-                capture_output=True,
-            )
-
-    def test_operator_render_pins_two_routes_without_resuming_or_adding_resources(self):
-        result = self.render_operator(FIXTURE_RENDER)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        base = {d["kind"]: d for d in yaml_documents(render(PREPARE / "vault-sync"))}
-        approved = {d["kind"]: d for d in yaml_documents(result.stdout)}
-        self.assertEqual(set(approved), set(base))
-        self.assertTrue(all(d["metadata"]["namespace"] == "devhub" for d in approved.values()))
-        for kind in ("Role", "RoleBinding", "ServiceAccount", "ConfigMap"):
-            self.assertEqual(approved[kind], base[kind])
-        job = approved["Job"]["spec"]
-        self.assertTrue(job["suspend"])
-        pod = job["template"]["spec"]
-        self.assertEqual(pod["containers"][0]["args"], FIXTURE_APPROVAL)
-        self.assertEqual(pod["hostAliases"], [
-            {"ip": FIXTURE_RENDER["api_ip"], "hostnames": [sync.KUBE_HOST]},
-            {"ip": FIXTURE_RENDER["oci_ip"], "hostnames": [sync.OCI_HOST]},
-        ])
-        policy = approved["NetworkPolicy"]["spec"]
-        self.assertEqual(policy["ingress"], [])
-        self.assertEqual(policy["egress"], [
-            {"to": [{"ipBlock": {"cidr": FIXTURE_RENDER[ip] + "/32"}}],
-             "ports": [{"port": port, "protocol": "TCP"}]}
-            for ip, port in (("api_ip", FIXTURE_API_PORT), ("oci_ip", 443))
-        ])
-        self.assertEqual(policy["podSelector"]["matchLabels"], job["template"]["metadata"]["labels"])
-
-    def test_operator_render_rejects_unsafe_metadata_without_disclosing_it(self):
-        cases = (
-            ({**FIXTURE_RENDER, "oci_ip": "169.254.169.254"}, 0o600, False),
-            ({**FIXTURE_RENDER, "oci_ip": "224.0.0.8"}, 0o600, False),
-            ({**FIXTURE_RENDER, "oci_ip": "93.184.216.0/24"}, 0o600, False),
-            ({**FIXTURE_RENDER, "api_ip": "127.0.0.1"}, 0o600, False),
-            ({**FIXTURE_RENDER, "api_port": "53"}, 0o600, False),
-            ({**FIXTURE_RENDER, "rv": "APPROVAL_REQUIRED"}, 0o600, False),
-            ({**FIXTURE_RENDER, "source": "fixture-invalid"}, 0o600, False),
-            ({**FIXTURE_RENDER, "version": "2"}, 0o600, False),
-            (FIXTURE_RENDER, 0o644, False),
-            (FIXTURE_RENDER, 0o600, True),
-        )
-        for fixture, mode, symlink in cases:
-            result = self.render_operator(fixture, mode=mode, symlink=symlink)
-            self.assertEqual(result.returncode, 1)
-            self.assertEqual(result.stdout, b"")
-            self.assertEqual(result.stderr, b"Render blocked: check protected approval metadata and local Kustomize\n")
-
-    def test_admission_example_is_fail_closed_without_widening_scope(self):
-        policy, binding = yaml_documents((PREPARE / "vault-sync-admission.yaml").read_bytes())
-        self.assertEqual(policy["kind"], "ValidatingAdmissionPolicy")
-        self.assertEqual(policy["spec"]["failurePolicy"], "Fail")
-        self.assertEqual(policy["spec"]["matchConstraints"]["resourceRules"], [{
-            "apiGroups": [""], "apiVersions": ["v1"], "operations": ["UPDATE"],
-            "resources": ["secrets"], "resourceNames": ["devhub-serendipity"], "scope": "Namespaced",
+        self.assertEqual(by_kind["Role"]["rules"], [{
+            "apiGroups": [""], "resources": ["secrets"], "resourceNames": [sync.SECRET], "verbs": ["patch"],
         }])
-        self.assertIn("system:serviceaccount:devhub:devhub-serendipity-vault-sync",
-                      policy["spec"]["matchConditions"][0]["expression"])
-        expression, metadata = [rule["expression"] for rule in policy["spec"]["validations"]]
-        self.assertIn("object.data.size() == oldObject.data.size()", expression)
-        self.assertIn("object.data[k] == oldObject.data[k]", expression)
-        self.assertIn("object.metadata.resourceVersion == oldObject.metadata.resourceVersion", metadata)
-        self.assertEqual(binding["spec"]["validationActions"], ["Deny"])
-        self.assertEqual(binding["spec"]["matchResources"]["namespaceSelector"]["matchLabels"],
-                         {"kubernetes.io/metadata.name": "devhub"})
-        self.assertEqual(binding["spec"]["policyName"], policy["metadata"]["name"])
+        self.assertEqual(by_kind["RoleBinding"]["subjects"],
+                         [{"kind": "ServiceAccount", "namespace": sync.NAMESPACE, "name": sync.ACCOUNT}])
+        self.assertEqual(by_kind["RoleBinding"]["roleRef"], {
+            "apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": sync.ACCOUNT,
+        })
+        for name in ("render-vault-sync.py", "vault-sync-admission.yaml", "vault-sync/job.yaml"):
+            self.assertFalse((PREPARE / name).exists())
 
     def test_gateway_matches_ethos_and_workload_patch_consumes_one_key(self):
         self.assertEqual(render(PREPARE / "gateway"), render("apps/devhub-home/overlays/ethos-preparation"))
