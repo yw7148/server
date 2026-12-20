@@ -3,7 +3,9 @@
 import base64
 from contextlib import contextmanager
 from email.message import Message
-from http.client import HTTPSConnection
+import errno
+from http.client import HTTPConnection, HTTPResponse
+import io
 from ipaddress import IPv4Address, IPv4Network
 import json
 import logging
@@ -11,6 +13,8 @@ import os
 import pwd
 import re
 import resource
+import select
+import signal
 import socket
 import ssl
 import stat
@@ -113,15 +117,17 @@ def validate_binding(binding, uid, hostname):
 
 
 def validate_approval(approval, now):
-    exact_object(approval, {"uid", "resource_version", "api_ip", "api_port", "token_issuer",
+    exact_object(approval, {"uid", "resource_version", "api_ip", "api_port", "oci_ip", "token_issuer",
                             "token_audience", "service_account_uid", "expires_at", "verified"})
     for name in ("uid", "service_account_uid"):
         require(str(UUID(approval[name])) == approval[name])
     require(re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", approval["resource_version"]))
     require(approval["resource_version"] != "APPROVAL_REQUIRED")
-    require(type(approval["api_ip"]) is str)
+    require(type(approval["api_ip"]) is str and type(approval["oci_ip"]) is str)
     address = IPv4Address(approval["api_ip"])
     require(any(address in block for block in PRIVATE))
+    oci_address = IPv4Address(approval["oci_ip"])
+    require(oci_address.is_global and not (oci_address.is_multicast or oci_address.is_reserved))
     require(type(approval["api_port"]) is int and approval["api_port"] in (443, 6443))
     for name in ("token_issuer", "token_audience"):
         require(re.fullmatch(r"[!-~]{1,512}", approval[name]))
@@ -157,33 +163,171 @@ def consume_approval(fd):
         os.close(marker)
 
 
-def bundle_content(binding, private_key):
-    import oci
+class Deadline:
+    """A single budget anchored before local preparation."""
 
+    def __init__(self, clock=time.time, ticks=time.monotonic):
+        self.clock, self.ticks = clock, ticks
+        self.started_tick, self.started_utc = ticks(), clock()
+        self.tick, self.utc = self.started_tick, self.started_utc
+        self.expiry = float("inf")
+        self.stopped = False
+
+    def limit(self, expiry):
+        self.expiry = min(self.expiry, expiry)
+        self.remaining()
+
+    def remaining(self, until=float("inf")):
+        tick, utc = self.ticks(), self.clock()
+        elapsed = tick - self.started_tick
+        end = self.started_tick + (self.expiry - self.started_utc)
+        remaining = min(self.expiry - utc, end - tick, until - tick)
+        if (self.stopped or utc < self.utc or tick < self.tick
+                or abs((utc - self.started_utc) - elapsed) > 1
+                or not remaining > 0):
+            self.stopped = True
+            raise TimeoutError("Sync deadline closed")
+        self.tick, self.utc = tick, utc
+        return remaining
+
+    def phase(self):
+        self.remaining()
+        return self.tick + 10
+
+    def wait(self, sock, *, reading, until):
+        wait = self.remaining(until)
+        ready_read, ready_write, _ = select.select([sock] if reading else [],
+                                                  [] if reading else [sock], [], wait)
+        if not (ready_read or ready_write):
+            self.stopped = True
+            raise TimeoutError("Sync network wait closed")
+        self.remaining(until)
+
+    def tls_io(self, sock, operation, *args, until):
+        while True:
+            self.remaining(until)
+            try:
+                result = operation(*args)
+            except ssl.SSLWantReadError:
+                self.wait(sock, reading=True, until=until)
+            except ssl.SSLWantWriteError:
+                self.wait(sock, reading=False, until=until)
+            else:
+                self.remaining(until)
+                return result
+
+
+class ReplyInput(io.RawIOBase):
+    def __init__(self, connection):
+        super().__init__()
+        self.connection = connection
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        connection = self.connection
+        return connection.deadline.tls_io(connection.sock, connection.sock.recv_into, buffer,
+                                          until=connection.deadline.phase())
+
+
+class DeadlineConnection(HTTPConnection):
+    """One pinned IPv4 TLS connection, with no library redirects or retries."""
+
+    def __init__(self, hostname, ip, port, tls, deadline):
+        super().__init__(hostname, port=port)
+        self.address = (ip, port)
+        self.tls = tls
+        self.deadline = deadline
+
+    def connect(self):
+        deadline = self.deadline
+        until = deadline.phase()
+        raw = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            raw.setblocking(False)
+            deadline.remaining(until)
+            status = raw.connect_ex(self.address)
+            deadline.remaining(until)
+            if status in (errno.EINPROGRESS, errno.EWOULDBLOCK, errno.EINTR, errno.EALREADY):
+                deadline.wait(raw, reading=False, until=until)
+                status = raw.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+            if status:
+                raise OSError("Sync TCP connect failed")
+            deadline.remaining(until)
+            until = deadline.phase()
+            self.sock = self.tls.wrap_socket(raw, server_hostname=self.host, do_handshake_on_connect=False)
+            deadline.tls_io(self.sock, self.sock.do_handshake, until=until)
+        except BaseException:
+            self.close()
+            raw.close()
+            raise
+
+    def send(self, data):
+        if self.sock is None:
+            self.connect()
+        until = self.deadline.phase()
+        view = memoryview(data)
+        while view:
+            count = self.deadline.tls_io(self.sock, self.sock.send, view, until=until)
+            require(count > 0)
+            view = view[count:]
+
+    def makefile(self, mode):
+        require(mode == "rb")
+        # Avoid application-level read-ahead past response headers.
+        return io.BufferedReader(ReplyInput(self), buffer_size=1)
+
+    @contextmanager
+    def response(self, method):
+        self.deadline.remaining()
+        # Keep the TLS socket open until the caller is done with the response.
+        with HTTPResponse(self, method=method) as response:
+            response.begin()
+            self.deadline.remaining()
+            yield response
+
+
+def bundle_content(binding, approval, private_key, deadline):
+    import oci
+    from oci._vendor.requests import Request
+
+    path = f"/20190301/secretbundles/{binding['source']}?versionNumber={SOURCE_VERSION}"
     signer = oci.signer.Signer(binding["tenancy"], binding["user"], binding["fingerprint"],
                               private_key_file_location=None, private_key_content=private_key)
-    config = {name: binding[name] for name in ("user", "tenancy", "fingerprint")}
-    # The explicit signer owns the key. An SDK fallback could only open this empty device.
-    config.update(region=REGION, key_file="/dev/null", log_requests=False)
-    retry = oci.retry.NoneRetryStrategy()
-    client = oci.secrets.SecretsClient(
-        config, signer=signer, service_endpoint=f"https://{OCI_HOST}", timeout=(5, 10), retry_strategy=retry,
-    )
-    session = client.base_client.session
-    session.trust_env = False
-    session.max_redirects = 0
+    deadline.remaining()
+    # The SDK prepares the signature only. The guarded transport makes the only HTTP attempt.
+    signed = Request("GET", f"https://{OCI_HOST}{path}", headers={"Accept": "application/json"},
+                     auth=signer).prepare()
+    deadline.remaining()
+    tls = ssl.create_default_context()
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
+    connection = DeadlineConnection(OCI_HOST, approval["oci_ip"], 443, tls, deadline)
     try:
-        return client.get_secret_bundle(binding["source"], version_number=SOURCE_VERSION, retry_strategy=retry).data
+        deadline.remaining()
+        connection.request("GET", path, headers=signed.headers)
+        with connection.response("GET") as response:
+            require(response.status == 200)
+            length = response.length
+            require(length is None or 0 < length <= 65536)
+            raw = response.read(65537)
+            deadline.remaining()
+            require(len(raw) <= 65536 and (length is None or len(raw) == length))
+            bundle = json.loads(raw, object_pairs_hook=unique_fields)
+            deadline.remaining()
+            return bundle
     finally:
-        session.close()
+        connection.close()
 
 
 def make_patch(bundle, source, approval):
-    require(bundle.secret_id == source and type(bundle.version_number) is int and bundle.version_number == SOURCE_VERSION
-            and isinstance(bundle.stages, (list, tuple)) and "CURRENT" in bundle.stages)
-    content = bundle.secret_bundle_content
-    require(content.content_type == "BASE64" and isinstance(content.content, str) and len(content.content) <= 4096)
-    decoded = base64.b64decode(content.content, validate=True)
+    require(bundle["secretId"] == source and type(bundle["versionNumber"]) is int
+            and bundle["versionNumber"] == SOURCE_VERSION
+            and isinstance(bundle["stages"], list) and "CURRENT" in bundle["stages"])
+    content = bundle["secretBundleContent"]["content"]
+    require(bundle["secretBundleContent"]["contentType"] == "BASE64"
+            and isinstance(content, str) and len(content) <= 4096)
+    decoded = base64.b64decode(content, validate=True)
     require(re.fullmatch(rb"sk-(?!admin-)[A-Za-z0-9_-]{20,}", decoded))
     return [
         {"op": "test", "path": "/metadata/name", "value": SECRET},
@@ -194,21 +338,6 @@ def make_patch(bundle, source, approval):
         {"op": "test", "path": "/data", "value": {DESTINATION_KEY: ""}},
         {"op": "replace", "path": f"/data/{DESTINATION_KEY}", "value": base64.b64encode(decoded).decode("ascii")},
     ]
-
-
-class PrivateAPIConnection(HTTPSConnection):
-    def __init__(self, ip, port, tls):
-        super().__init__(KUBE_HOST, port=port, timeout=10, context=tls)
-        self.address = (ip, port)
-        self.tls = tls
-
-    def connect(self):
-        raw = socket.create_connection(self.address, timeout=self.timeout)
-        try:
-            self.sock = self.tls.wrap_socket(raw, server_hostname=KUBE_HOST)
-        except BaseException:
-            raw.close()
-            raise
 
 
 def metadata_response(content_type):
@@ -226,49 +355,61 @@ def metadata_response(content_type):
     }
 
 
-def patch_secret(approval, tls, token, patch):
-    connection = PrivateAPIConnection(approval["api_ip"], approval["api_port"], tls)
+def patch_secret(approval, tls, token, patch, deadline):
+    connection = DeadlineConnection(KUBE_HOST, approval["api_ip"], approval["api_port"], tls, deadline)
     try:
-        connection.request("PATCH", DESTINATION, body=json.dumps(patch).encode("ascii"), headers={
+        body = json.dumps(patch).encode("ascii")
+        deadline.remaining()
+        connection.request("PATCH", DESTINATION, body=body, headers={
             "Authorization": "Bearer " + token,
             "Content-Type": "application/json-patch+json",
             "Accept": METADATA,
         })
-        with connection.getresponse() as response:
+        with connection.response("PATCH") as response:
             require(response.status == 200 and metadata_response(response.getheader("Content-Type")))
             # Do not read or emit any response body, including on errors.
+        deadline.remaining()
     finally:
         connection.close()
 
 
-def sync_once(home, uid, hostname, run_id, fetch=bundle_content, write=patch_secret, clock=time.time):
+def sync_once(home, uid, hostname, run_id, fetch=bundle_content, write=patch_secret, clock=time.time, ticks=time.monotonic):
     stage = "preflight"
     try:
+        deadline = Deadline(clock, ticks)
         require(re.fullmatch(r"run-[a-z0-9-]{4,60}", run_id))
         with directory(home, [CONTROL], {uid}, private=True) as control:
             binding = json.loads(read_regular(control, "binding.json", uid, 4096), object_pairs_hook=unique_fields)
             key = validate_binding(binding, uid, hostname)
             with directory(control, [run_id], {uid}, private=True) as run:
                 approval = json.loads(read_regular(run, "approval.json", uid, 4096), object_pairs_hook=unique_fields)
-                validate_approval(approval, clock())
+                validate_approval(approval, deadline.started_utc)
+                deadline.limit(approval["expires_at"])
                 token = read_regular(run, "token", uid, 8192).decode("ascii").strip()
-                token_expiry = check_token(token, approval, clock())
+                deadline.limit(check_token(token, approval, deadline.started_utc))
                 ca = read_regular(run, "kube-ca.pem", uid, 65536).decode("ascii")
                 tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
                 tls.minimum_version = ssl.TLSVersion.TLSv1_2
                 tls.load_verify_locations(cadata=ca)
+                deadline.remaining()
                 consume_approval(run)
+                deadline.remaining()
                 with directory(home, key[:-1], {uid}) as key_dir:
+                    deadline.remaining()
                     private_key = read_regular(key_dir, key[-1], uid, 65536)
+                    deadline.remaining()
         stage = "source"
         try:
-            bundle = fetch(binding, private_key)
+            deadline.remaining()
+            bundle = fetch(binding, approval, private_key, deadline)
+            deadline.remaining()
         finally:
             del private_key
         patch = make_patch(bundle, binding["source"], approval)
-        require(clock() + 10 < min(token_expiry, approval["expires_at"]))
+        deadline.remaining()
         stage = "patch"
-        write(approval, tls, token, patch)
+        write(approval, tls, token, patch, deadline)
+        deadline.remaining()
     except (Exception, KeyboardInterrupt):
         return {
             "preflight": "Sync blocked: local approval or credential precondition failed",
@@ -276,6 +417,10 @@ def sync_once(home, uid, hostname, run_id, fetch=bundle_content, write=patch_sec
             "patch": "Sync unconfirmed: close this run and verify destination metadata",
         }[stage]
     return None
+
+
+def cancel_run(_signum, _frame):
+    raise KeyboardInterrupt
 
 
 def main(argv=None):
@@ -286,6 +431,8 @@ def main(argv=None):
     try:
         require(len(arguments) == 1 and re.fullmatch(r"run-[a-z0-9-]{4,60}", arguments[0]))
         locked_environment(os.environ, sys.flags.isolated)
+        signal.signal(signal.SIGINT, cancel_run)
+        signal.signal(signal.SIGTERM, cancel_run)
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         logging.disable(logging.CRITICAL)
         uid = os.getuid()
