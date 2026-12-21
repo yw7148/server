@@ -52,6 +52,18 @@ def credentials(folder, role):
     return context, cert.read_text()
 
 
+def check_fixture_response(raw, previous):
+    """Check only the local mock's synthetic response, never a live PATCH body."""
+    reply = json.loads(raw, object_pairs_hook=sync.unique_fields)
+    sync.exact_object(reply, {"apiVersion", "kind", "metadata"})
+    sync.require(reply["apiVersion"] == "meta.k8s.io/v1" and reply["kind"] == "PartialObjectMetadata")
+    metadata = reply["metadata"]
+    sync.exact_object(metadata, {"name", "namespace", "uid", "resourceVersion"})
+    sync.require(all(metadata[field] == previous[field] for field in ("name", "namespace", "uid")))
+    version = metadata["resourceVersion"]
+    sync.require(type(version) is str and version and version != previous["resourceVersion"])
+
+
 class Mock:
     def __init__(self, folder, role, context, plan, case):
         self.role, self.context, self.plan, self.case = role, context, plan, case
@@ -134,7 +146,11 @@ class Mock:
             self.document = fixtures.atomic_patch(self.document, patch)
         except ValueError:
             return 409, b""
-        return 200, b'{"kind":"PartialObjectMetadata"}'
+        self.document["metadata"]["resourceVersion"] += "-changed"
+        raw = json.dumps({"apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadata",
+                          "metadata": self.document["metadata"]}).encode()
+        check_fixture_response(raw, self.before["metadata"])
+        return 200, raw
 
 
 def plan_for(case, certificates):
@@ -274,6 +290,11 @@ def unit_options(folder, name, endpoints):
     return options
 
 
+def clean_service_result(result):
+    return (result.returncode == 0 and result.stdout == b"Synthetic transfer confirmed\n"
+            and result.stderr == b"")
+
+
 def systemd_check(execute):
     import grp
     import pwd
@@ -343,13 +364,14 @@ def systemd_check(execute):
         with servers(folder, certs, plan, "ok") as endpoints:
             started = True
             result = subprocess.run(cmd, env=ENV, stdin=subprocess.DEVNULL, timeout=38, capture_output=True)
-        if result.returncode or result.stdout.strip() != b"Synthetic transfer confirmed":
+        if not clean_service_result(result):
             # Only a fixed category and counts are safe to report.
             category = {b"Synthetic isolation check blocked": "sandbox",
                         b"Sync blocked: local approval or credential precondition failed": "preflight",
                         b"Sync blocked: the approved source or run window could not be verified": "source",
                         b"Sync unconfirmed: close this run and verify destination metadata": "target"}
-            print("FAIL", category.get(result.stdout.strip(), "unit startup"),
+            stage = "unexpected stderr" if result.stderr else category.get(result.stdout.rstrip(b"\r\n"), "unit startup or output")
+            print("FAIL", stage,
                   "exit", result.returncode, "requests", [s.requests for s in endpoints.values()])
             raise RuntimeError("synthetic service")
         sync.require([s.requests for s in endpoints.values()] == [1, 1])
@@ -405,6 +427,24 @@ class IsolatedTransfer(unittest.TestCase):
 
     def test_real_tls_to_two_distinct_local_mocks(self):
         self.run_case("ok", "Synthetic transfer confirmed", (1, 1, 0))
+
+    def test_service_requires_only_the_fixed_success_line_and_empty_stderr(self):
+        line = b"Synthetic transfer confirmed\n"
+        self.assertTrue(clean_service_result(subprocess.CompletedProcess([], 0, line, b"")))
+        for status, out, err in [(1, line, b""), (0, line, b"warning"), (0, line, b"\n"),
+                                 (0, b"extra\n" + line, b""), (0, line + b"\n", b""), (0, b"", b"")]:
+            self.assertFalse(clean_service_result(subprocess.CompletedProcess([], status, out, err)))
+
+    def test_mock_rejects_full_objects_and_unexpected_metadata_even_with_json_headers(self):
+        original = fixtures.empty_secret()["metadata"]
+        updated = {**original, "resourceVersion": "next"}
+        response = {"apiVersion": "meta.k8s.io/v1", "kind": "PartialObjectMetadata", "metadata": updated}
+        check_fixture_response(json.dumps(response), original)
+        for change in ({"data": {}}, {"stringData": {}}, {"kind": "Secret"}, {"apiVersion": "v1"},
+                       {"metadata": original}, {"metadata": {**updated, "uid": "different"}},
+                       {"metadata": {**updated, "annotations": {"example": "fixture"}}}):
+            with self.assertRaises(ValueError):
+                check_fixture_response(json.dumps({**response, **change}), original)
 
     def test_preflight_denials_send_no_requests(self):
         for case in ("third", "swapped", "wrong-file", "writable", "bad-marker", "extra", "expired",

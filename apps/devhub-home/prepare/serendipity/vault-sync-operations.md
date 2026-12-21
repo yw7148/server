@@ -20,7 +20,38 @@ python3 -I -B scripts/test-serendipity-isolated.py --check-unit
 
 소유자가 별도로 승인한 홈 시험은 검토한 파일이 고정된 환경에서 `scripts/test-serendipity-isolated.py --systemd`로 실행한다. 시스템 관리자가 실행기를 시작하고 [DynamicUser](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#DynamicUser=)가 생성한 임시 계정에서 하위 프로세스가 동작한다. [OpenFile](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html#OpenFile=)로 두 모의 서버에 미리 연결하고, 임시 계정에서 새 소켓 생성·연결·수신과 관리자 홈 접근을 차단한다. 코드만 읽기 전용으로 마운트한다. 최대 실행 시간은 20초이며 재시작하지 않는다.
 
-정상 판정에는 `PASS dynamic account, synthetic TLS GET=1 PATCH=1 new sockets denied`와 `PASS cleanup`이 모두 필요하다. 실행기는 시험 단위와 동적 사용자·그룹의 소멸, 임시 디렉터리 삭제를 확인한다. 미확인 시 재실행하지 않는다. 시험으로 실계정 권한, 외부 목적지, 감사·웹훅, 실제 API 응답과 회수까지 검증할 수는 없다. 아래 운영 절차는 계속 별도 심사를 거친다.
+하위 프로세스는 종료 코드 0, 고정 성공 문구 한 줄과 빈 표준 오류를 모두 충족해야 한다. 실행기가 `PASS dynamic account, synthetic TLS GET=1 PATCH=1 new sockets denied`와 `PASS cleanup`을 모두 보고했는지 확인한다. 실행기는 시험 단위와 동적 사용자·그룹의 소멸, 임시 디렉터리 삭제를 확인한다. 미확인 시 재실행하지 않는다.
+
+## 실제 연결 전 검토
+
+현재 `isolated.py`는 시험 전용이다. 모의 서버 이름을 운영 이름으로 치환하거나 기존 관리 계정에서 바로 `sync.py`를 실행하면 안 된다. 후자는 홈 파일의 소유자를 검사하고 직접 TCP 연결을 연다. 시험에서 확인한 임시 계정 격리와 연결 제한을 이 경로가 자동으로 상속하지 않는다.
+
+아래 검토는 실제 키, 토큰 발급, 권한 변경 없이 시작한다. 운영 자료는 보호된 관리 환경에 두고 검토 기록에는 시각, 배포·정책 버전, 시험 종류, 성공·거부 건수와 판정만 남긴다. 주소·식별자·헤더·본문·감사 원문을 PR이나 로그에 첨부하지 않는다. 미확인 항목이 있으면 승인 파일을 만들지 않는다.
+
+| 검토할 경계 | 필요한 근거 | 중단 조건 |
+| --- | --- | --- |
+| 송신 경로 | 독립적으로 확인한 춘천 Vault 호스트와 지정 IPv4의 TCP 443, 사설 API 호스트와 지정 IPv4의 TCP 443 또는 6443 중 한 포트만 허용한다. 두 구간의 SNI와 신뢰 체인을 각각 대조한다. | 주소 대역 확인만 완료됐거나 호스트 수준에서 제3 목적지·다른 포트·DNS·프록시 차단을 확인할 수 없다. |
+| 임시 계정 | 입력 파일 소유자와 실행자, 승인 1회 소비 주체 및 두 연결의 소유자를 구분한다. 관리 홈과 관리자용 소켓·파일은 보이지 않아야 한다. | 운영 서명과 인증을 맡길 격리 경로가 없거나 실제 입력을 시험 경로에 넘겨야 한다. |
+| 감사·수집 | 아래 두 작업의 최초 적용 규칙과 수집 경로를 각각 대조한다. 정책 밖 복제본, 상태 메시지, 예외와 추적 출력도 검사한다. | 증거가 없거나 합성 표식이 로그·응답 오류·주석에서 발견된다. 노출을 피하려고 기존 감사 설정을 완화하지 않는다. |
+| Admission | `devhub`에서의 매칭 규칙과 기존·신규 객체 및 네임스페이스 선택자를 대조한다. 변이·검증 웹훅과 정책 모두 포함한다. | 외부 웹훅에 객체가 전달될 수 있거나 정책이 값 또는 응답을 바꿀 수 있다. |
+| 대상 응답 | 같은 버전과 전달 경로의 격리 API에서 가짜 입력으로만 아래 응답 검사를 통과한다. | 프록시가 Accept를 바꾸거나 전체 객체, 잘못된 대상, 불명확한 성공이 반환된다. |
+
+### 감사와 웹훅 대조표
+
+| 요청 | 감사 요청 속성 | Admission 대상 |
+| --- | --- | --- |
+| 대상 한 건의 JSON Patch | 전용 서비스 계정, core/v1 `secrets`, `patch` | `UPDATE`에서 이전 객체와 새 객체 모두 확인 |
+| 해당 서비스 계정의 TokenRequest | 발급 담당자, core/v1 `serviceaccounts/token`, `create` | `CREATE`와 하위 리소스 매칭 확인 |
+
+[감사 규칙은 처음 일치한 규칙](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/#audit-policy)을 따른다. [API 서버의 상태 기록](https://github.com/kubernetes/kubernetes/blob/v1.34.5/staging/src/k8s.io/apiserver/pkg/audit/context.go#L140-L149)에는 오류 메시지가 포함될 수 있다. PATCH는 성공·거부·버전 경합, TokenRequest는 가짜 응답의 본문 및 오류 비노출을 확인한다. [웹훅의 객체 선택자](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#matching-requests-objectselector)는 이전 객체와 새 객체 중 한쪽만 일치해도 적용될 수 있다. 포괄 규칙과 조건식의 영향이 불명확하면 중단한다.
+
+### 메타데이터 응답의 격리 확인
+
+1. 별도 격리 환경의 무해한 시험 대상만 사용한다. 실제 대상에 대한 시험 요청이나 쓰기 요청은 보내지 않는다.
+2. [메타데이터 단일 객체 형식](https://kubernetes.io/docs/reference/using-api/api-concepts/#metadata-only-fetches)만 Accept에 지정한다. 일반 JSON 대체 요청을 추가하지 않는다.
+3. 시험 응답에서 `meta.k8s.io/v1`, `PartialObjectMetadata`, 같은 이름·네임스페이스·UID와 갱신된 resourceVersion을 확인한다. 전체 객체, 데이터 필드, 시험 표식이 포함된 주석 또는 불필요한 메타데이터가 있으면 중단한다. 모의 서버는 이 최소 형태와 오류 사례를 검사한다.
+4. [PATCH 처리](https://github.com/kubernetes/kubernetes/blob/v1.34.5/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/patch.go#L241)와 [응답 변환](https://github.com/kubernetes/kubernetes/blob/v1.34.5/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/response.go#L233-L241)은 분리되어 있다. HTTP 200과 일반 JSON 헤더만으로 비노출을 판정하지 않는다. 운영 실행기는 응답 본문을 열지 않는다.
+5. 거부·충돌 시 대상 보존을 확인한다. 전송 후 상태가 불명확하면 즉시 중지하고 회수를 우선한다. API 버전·경로·정책 또는 목적지가 달라지면 해당 근거를 다시 수집한다.
 
 ## 최초 실행 전 소유자 확인
 
