@@ -2,6 +2,26 @@
 
 기존 등록 키를 이미 보유한 홈 호스트의 비관리자 OS 계정에서 실행한다. 준비 매니페스트는 `devhub`의 전용 ServiceAccount·Role·RoleBinding 세 객체만 렌더한다. Role이 허용하는 동작은 `devhub-serendipity`에 대한 `patch`다. Argo 앱과 운영 오버레이는 이 경로를 참조하지 않는다. 이전 Job, 네트워크 렌더러, Kubernetes 개인키 등록 경로 및 별도 VAP는 제거했다.
 
+## 임시 계정 격리 시험
+
+이 시험은 가짜 입력과 로컬 모의 서버로만 동작한다. 기존 `sync.py`의 승인·만료 판정, TLS 처리, 버전 검사와 조건부 패치 코드를 사용한다. 실제 서명과 외부 통신은 수행하지 않는다. 운영용 홈 입력 경로와 임시 계정용 시험 경로는 독립적이며 한쪽이 실패해도 다른 쪽을 실행하지 않는다.
+
+저장소 루트에서 다음 명령으로 관리 권한 없이 검사할 수 있다. 첫 명령은 macOS 또는 Linux에서 Python 3과 OpenSSL로 실행한다. 두 번째 명령은 Linux에서 systemd 설정 문법만 검사한다.
+
+```sh
+python3 -I -B scripts/test-serendipity-isolated.py -v
+python3 -I -B scripts/test-serendipity-isolated.py --check-unit
+```
+
+- 시험 실행기는 전용 임시 디렉터리에서 가짜 승인과 표시 파일을 만들고 실행 표시를 한 번만 기록한다. 각 서버가 서로 다른 임시 인증서를 사용한다. 정상 흐름은 첫 서버에 GET 한 번, 둘째 서버에 PATCH 한 번이다.
+- `isolated.py`는 이름이 정해진 읽기 전용 파일 두 개와 이미 연결된 Unix 스트림 두 개만 받는다. 파일 소유자·권한·장치·파일 번호와 스트림 역할·상대 경로를 검증한다. TLS 이름은 두 개의 고정된 `.invalid` 이름이다. 입력에 들어 있는 예시 IP로 연결하지 않는다.
+- 잘못된 상대를 넘겨주는 부정 시험에서는 시험 실행기가 별도 로컬 수신기에 연결해 잘못된 스트림을 건넨다. 동기화 도구는 HTTP 전송 전에 이를 거절해야 한다. 실제 임시 서비스 설정은 두 경로 외의 입력 자체를 거절한다.
+- 승인·토큰 만료, 조회 후 기한 초과, 잘못된 인증서, 버전 불일치, 리디렉션, 이미 채운 대상과 버전 충돌을 검사한다. PATCH 이후 응답 형식이 예상과 다르면 결과를 미확인으로 남긴다. 자동 재전송은 없다.
+
+소유자가 별도로 승인한 홈 시험은 검토한 파일이 고정된 환경에서 `scripts/test-serendipity-isolated.py --systemd`로 실행한다. 시스템 관리자가 실행기를 시작하고 [DynamicUser](https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html#DynamicUser=)가 생성한 임시 계정에서 하위 프로세스가 동작한다. [OpenFile](https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html#OpenFile=)로 두 모의 서버에 미리 연결하고, 임시 계정에서 새 소켓 생성·연결·수신과 관리자 홈 접근을 차단한다. 코드만 읽기 전용으로 마운트한다. 최대 실행 시간은 20초이며 재시작하지 않는다.
+
+정상 판정에는 `PASS dynamic account, synthetic TLS GET=1 PATCH=1 new sockets denied`와 `PASS cleanup`이 모두 필요하다. 실행기는 시험 단위와 동적 사용자·그룹의 소멸, 임시 디렉터리 삭제를 확인한다. 미확인 시 재실행하지 않는다. 시험으로 실계정 권한, 외부 목적지, 감사·웹훅, 실제 API 응답과 회수까지 검증할 수는 없다. 아래 운영 절차는 계속 별도 심사를 거친다.
+
 ## 최초 실행 전 소유자 확인
 
 소유자가 아래 다섯 항목을 독립적으로 확인할 수 있을 때만 실행 승인 파일에 기록한다. 실행기는 확인되지 않은 항목이 있으면 OCI와 Kubernetes에 요청을 보내기 전에 종료한다. 이 파일은 소유자의 검증 기록으로, 실행기가 관리자 권한으로 검사하는 방식은 사용하지 않는다.

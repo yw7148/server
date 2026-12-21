@@ -715,6 +715,11 @@ class SerendipityHomeContract(unittest.TestCase):
         for name in ("render-vault-sync.py", "vault-sync-admission.yaml", "vault-sync/job.yaml"):
             self.assertFalse((PREPARE / name).exists())
 
+    def test_isolated_synthetic_transfer(self):
+        # Invoking the portable tests never starts a system service.
+        subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/test-serendipity-isolated.py")],
+                       timeout=120, check=True)
+
     def test_gateway_matches_ethos_and_workload_patch_consumes_one_key(self):
         self.assertEqual(render(PREPARE / "gateway"), render("apps/devhub-home/overlays/ethos-preparation"))
         for directory in ("argocd", "apps/devhub-home/overlays/prod", "apps/devhub-home/overlays/ethos-preparation"):
