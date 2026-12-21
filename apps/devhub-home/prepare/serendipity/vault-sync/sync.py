@@ -85,13 +85,17 @@ def owner_home(uid, path):
 def read_regular(directory_fd, name, uid, limit):
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
     with os.fdopen(fd, "rb") as file:
-        info = os.fstat(file.fileno())
-        require(stat.S_ISREG(info.st_mode) and info.st_uid == uid and info.st_nlink == 1
-                and stat.S_IMODE(info.st_mode) in (0o400, 0o600) and 0 < info.st_size <= limit)
-        data = file.read(limit + 1)
-        end = os.fstat(file.fileno())
-        require(len(data) == info.st_size and end.st_mtime_ns == info.st_mtime_ns and end.st_ctime_ns == info.st_ctime_ns)
-        return data
+        return read_checked(file, uid, limit)
+
+
+def read_checked(file, uid, limit):
+    info = os.fstat(file.fileno())
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == uid and info.st_nlink == 1
+            and stat.S_IMODE(info.st_mode) in (0o400, 0o600) and 0 < info.st_size <= limit)
+    data = file.read(limit + 1)
+    end = os.fstat(file.fileno())
+    require(len(data) == info.st_size and end.st_mtime_ns == info.st_mtime_ns and end.st_ctime_ns == info.st_ctime_ns)
+    return data
 
 
 def unique_fields(entries):
@@ -255,13 +259,16 @@ class DeadlineConnection(HTTPConnection):
             if status:
                 raise OSError("Sync TCP connect failed")
             deadline.remaining(until)
-            until = deadline.phase()
-            self.sock = self.tls.wrap_socket(raw, server_hostname=self.host, do_handshake_on_connect=False)
-            deadline.tls_io(self.sock, self.sock.do_handshake, until=until)
+            self.start_tls(raw)
         except BaseException:
             self.close()
             raw.close()
             raise
+
+    def start_tls(self, raw):
+        until = self.deadline.phase()
+        self.sock = self.tls.wrap_socket(raw, server_hostname=self.host, do_handshake_on_connect=False)
+        self.deadline.tls_io(self.sock, self.sock.do_handshake, until=until)
 
     def send(self, data):
         if self.sock is None:
@@ -303,9 +310,13 @@ def bundle_content(binding, approval, private_key, deadline):
     tls = ssl.create_default_context()
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     connection = DeadlineConnection(OCI_HOST, approval["oci_ip"], 443, tls, deadline)
+    return read_bundle(connection, path, signed.headers, deadline)
+
+
+def read_bundle(connection, path, headers, deadline):
     try:
         deadline.remaining()
-        connection.request("GET", path, headers=signed.headers)
+        connection.request("GET", path, headers=headers)
         with connection.response("GET") as response:
             require(response.status == 200)
             length = response.length
@@ -357,6 +368,10 @@ def metadata_response(content_type):
 
 def patch_secret(approval, tls, token, patch, deadline):
     connection = DeadlineConnection(KUBE_HOST, approval["api_ip"], approval["api_port"], tls, deadline)
+    send_patch(connection, token, patch, deadline)
+
+
+def send_patch(connection, token, patch, deadline):
     try:
         body = json.dumps(patch).encode("ascii")
         deadline.remaining()
@@ -374,30 +389,42 @@ def patch_secret(approval, tls, token, patch, deadline):
 
 
 def sync_once(home, uid, hostname, run_id, fetch=bundle_content, write=patch_secret, clock=time.time, ticks=time.monotonic):
+    def prepare(deadline):
+        return home_inputs(home, uid, hostname, run_id, deadline)
+
+    return transfer_once(prepare, fetch, write, clock, ticks)
+
+
+def home_inputs(home, uid, hostname, run_id, deadline):
+    require(re.fullmatch(r"run-[a-z0-9-]{4,60}", run_id))
+    with directory(home, [CONTROL], {uid}, private=True) as control:
+        binding = json.loads(read_regular(control, "binding.json", uid, 4096), object_pairs_hook=unique_fields)
+        key = validate_binding(binding, uid, hostname)
+        with directory(control, [run_id], {uid}, private=True) as run:
+            approval = json.loads(read_regular(run, "approval.json", uid, 4096), object_pairs_hook=unique_fields)
+            validate_approval(approval, deadline.started_utc)
+            deadline.limit(approval["expires_at"])
+            token = read_regular(run, "token", uid, 8192).decode("ascii").strip()
+            deadline.limit(check_token(token, approval, deadline.started_utc))
+            ca = read_regular(run, "kube-ca.pem", uid, 65536).decode("ascii")
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            tls.minimum_version = ssl.TLSVersion.TLSv1_2
+            tls.load_verify_locations(cadata=ca)
+            deadline.remaining()
+            consume_approval(run)
+            deadline.remaining()
+            with directory(home, key[:-1], {uid}) as key_dir:
+                deadline.remaining()
+                private_key = read_regular(key_dir, key[-1], uid, 65536)
+                deadline.remaining()
+    return binding, approval, private_key, tls, token
+
+
+def transfer_once(prepare, fetch, write, clock=time.time, ticks=time.monotonic):
     stage = "preflight"
     try:
         deadline = Deadline(clock, ticks)
-        require(re.fullmatch(r"run-[a-z0-9-]{4,60}", run_id))
-        with directory(home, [CONTROL], {uid}, private=True) as control:
-            binding = json.loads(read_regular(control, "binding.json", uid, 4096), object_pairs_hook=unique_fields)
-            key = validate_binding(binding, uid, hostname)
-            with directory(control, [run_id], {uid}, private=True) as run:
-                approval = json.loads(read_regular(run, "approval.json", uid, 4096), object_pairs_hook=unique_fields)
-                validate_approval(approval, deadline.started_utc)
-                deadline.limit(approval["expires_at"])
-                token = read_regular(run, "token", uid, 8192).decode("ascii").strip()
-                deadline.limit(check_token(token, approval, deadline.started_utc))
-                ca = read_regular(run, "kube-ca.pem", uid, 65536).decode("ascii")
-                tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-                tls.minimum_version = ssl.TLSVersion.TLSv1_2
-                tls.load_verify_locations(cadata=ca)
-                deadline.remaining()
-                consume_approval(run)
-                deadline.remaining()
-                with directory(home, key[:-1], {uid}) as key_dir:
-                    deadline.remaining()
-                    private_key = read_regular(key_dir, key[-1], uid, 65536)
-                    deadline.remaining()
+        binding, approval, private_key, tls, token = prepare(deadline)
         stage = "source"
         try:
             deadline.remaining()
