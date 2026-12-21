@@ -718,6 +718,11 @@ class SerendipityHomeContract(unittest.TestCase):
                 fetch.assert_called_once()
                 write.assert_called_once()
 
+    def test_isolated_synthetic_transfer(self):
+        # Invoking the portable tests never starts a system service.
+        subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/test-serendipity-isolated.py")],
+                       timeout=120, check=True)
+
     def test_only_the_three_namespaced_access_objects_render(self):
         docs = yaml_documents(render(PREPARE / "vault-sync"))
         self.assertCountEqual([o["kind"] for o in docs], ["Role", "RoleBinding", "ServiceAccount"])
@@ -735,11 +740,6 @@ class SerendipityHomeContract(unittest.TestCase):
         })
         for name in ("render-vault-sync.py", "vault-sync-admission.yaml", "vault-sync/job.yaml"):
             self.assertFalse((PREPARE / name).exists())
-
-    def test_isolated_synthetic_transfer(self):
-        # Invoking the portable tests never starts a system service.
-        subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/test-serendipity-isolated.py")],
-                       timeout=120, check=True)
 
     def test_gateway_matches_ethos_and_workload_patch_consumes_one_key(self):
         self.assertEqual(render(PREPARE / "gateway"), render("apps/devhub-home/overlays/ethos-preparation"))
