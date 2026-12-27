@@ -357,18 +357,39 @@ class SerendipityHomeContract(unittest.TestCase):
                 sync.bundle_content(fixture_binding(), FIXTURE_APPROVAL, FIXTURE_PRIVATE_KEY, deadline)
         connect.assert_not_called()
 
-    def test_api_dials_the_selected_ip_and_keeps_the_tls_hostname(self):
-        tls = Mock()
-        deadline = fixture_deadline()
-        conn = sync.DeadlineConnection(sync.KUBE_HOST, FIXTURE_APPROVAL["api_ip"], 6443, tls, deadline)
-        with patch.object(sync.socket, "socket") as create:
-            create.return_value.connect_ex.return_value = 0
-            conn.connect()
-        create.return_value.connect_ex.assert_called_once_with((FIXTURE_APPROVAL["api_ip"], 6443))
-        create.return_value.setblocking.assert_called_once_with(False)
-        tls.wrap_socket.assert_called_once_with(create.return_value, server_hostname=sync.KUBE_HOST,
-                                               do_handshake_on_connect=False)
-        tls.wrap_socket.return_value.do_handshake.assert_called_once()
+    def test_transport_dials_the_selected_ip_and_keeps_each_tls_hostname(self):
+        for host, key, port in (("secrets.vaults.ap-chuncheon-1.oci.oraclecloud.com", "oci_ip", 443),
+                                ("kubernetes.default.svc", "api_ip", 443),
+                                ("kubernetes.default.svc", "api_ip", 6443)):
+            with self.subTest(host=host, port=port), patch.object(sync.socket, "socket") as create, \
+                    patch.object(sync.socket, "getaddrinfo") as resolve:
+                self.assertEqual(sync.OCI_HOST if key == "oci_ip" else sync.KUBE_HOST, host)
+                tls = Mock()
+                address = FIXTURE_APPROVAL[key]
+                conn = sync.DeadlineConnection(host, address, port, tls, fixture_deadline())
+                create.return_value.connect_ex.return_value = 0
+                conn.connect()
+                resolve.assert_not_called()
+                create.assert_called_once_with(sync.socket.AF_INET, sync.socket.SOCK_STREAM)
+                create.return_value.connect_ex.assert_called_once_with((address, port))
+                create.return_value.setblocking.assert_called_once_with(False)
+                tls.wrap_socket.assert_called_once_with(create.return_value, server_hostname=host,
+                                                        do_handshake_on_connect=False)
+                tls.wrap_socket.return_value.do_handshake.assert_called_once()
+                conn.close()
+
+    def test_invalid_destination_approval_stops_before_token_or_transport(self):
+        for key, value in (("api_ip", FIXTURE_APPROVAL["oci_ip"]), ("oci_ip", FIXTURE_APPROVAL["api_ip"]),
+                           ("api_ip", "127.0.0.1"), ("oci_ip", "127.0.0.1"),
+                           ("api_ip", "kubernetes.default.svc"), ("oci_ip", sync.OCI_HOST),
+                           ("api_port", 8443), ("api_port", "443"), ("oci_port", 443)):
+            with self.subTest(field=key), fixture_home({**FIXTURE_APPROVAL, key: value}) as (home, _):
+                fetch, write = Mock(), Mock()
+                with patch.object(sync, "read_regular", wraps=sync.read_regular) as read:
+                    self.assertIn("precondition", invoke(home, fetch, write))
+                self.assertEqual([c.args[1] for c in read.call_args_list], ["binding.json", "approval.json"])
+                fetch.assert_not_called()
+                write.assert_not_called()
 
     def test_api_only_expects_metadata_and_never_reads_a_response_body(self):
         for status, media, succeeds in (
@@ -696,6 +717,11 @@ class SerendipityHomeContract(unittest.TestCase):
                 self.assertIn("precondition", invoke(home, fetch, write, clock))
                 fetch.assert_called_once()
                 write.assert_called_once()
+
+    def test_isolated_synthetic_transfer(self):
+        # Invoking the portable tests never starts a system service.
+        subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/test-serendipity-isolated.py")],
+                       timeout=120, check=True)
 
     def test_only_the_three_namespaced_access_objects_render(self):
         docs = yaml_documents(render(PREPARE / "vault-sync"))
