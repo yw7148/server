@@ -1,0 +1,57 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devhub-home-gateway
+  namespace: devhub
+spec:
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        devhub.youngwon.me/serendipity-mtls: gateway
+    spec:
+      securityContext:
+        fsGroup: 10000
+      containers:
+        - name: gateway
+          image: serendipity.invalid/gateway
+          env:
+            - name: SERENDIPITY_MTLS_ROLE
+              value: gateway
+            - name: DEVHUB_SERENDIPITY_CLIENT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: serendipity-client-key-approval-required
+                  key: DEVHUB_SERENDIPITY_CLIENT_KEY
+          ports:
+            - name: serendipity-tls
+              containerPort: 8443
+              protocol: TCP
+          volumeMounts:
+            - name: serendipity-gateway-ingress
+              mountPath: /run/serendipity/tls/ingress
+              readOnly: true
+            - name: serendipity-gateway-egress
+              mountPath: /run/serendipity/tls/egress
+              readOnly: true
+      volumes:
+        - name: serendipity-gateway-ingress
+          secret:
+            secretName: serendipity-gateway-ingress
+            defaultMode: 0440
+            items:
+              - {key: ca.crt, path: ca.crt}
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
+        - name: serendipity-gateway-egress
+          secret:
+            secretName: serendipity-gateway-egress
+            defaultMode: 0440
+            items:
+              - {key: ca.crt, path: ca.crt}
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}

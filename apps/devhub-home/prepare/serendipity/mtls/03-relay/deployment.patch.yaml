@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: devhub-cloudflared
+  namespace: devhub
+spec:
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  template:
+    metadata:
+      labels:
+        devhub.youngwon.me/serendipity-mtls: relay
+    spec:
+      securityContext:
+        fsGroup: 10000
+      containers:
+        - name: serendipity-relay
+          image: serendipity.invalid/gateway
+          env:
+            - name: SERENDIPITY_MTLS_ROLE
+              value: relay
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: serendipity-relay-egress
+              mountPath: /run/serendipity/tls/egress
+              readOnly: true
+      volumes:
+        - name: serendipity-relay-egress
+          secret:
+            secretName: serendipity-relay-egress
+            defaultMode: 0440
+            items:
+              - {key: ca.crt, path: ca.crt}
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}
