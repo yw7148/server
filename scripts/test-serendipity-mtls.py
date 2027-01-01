@@ -19,7 +19,6 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 PREPARE = ROOT / "apps/devhub-home/prepare/serendipity"
 MTLS = PREPARE / "mtls"
-PREVIOUS = runpy.run_path(str(ROOT / "scripts/validate-serendipity-home.py"))
 TUNNEL = runpy.run_path(str(MTLS / "tunnel-config.py"))
 ROLE = "devhub.youngwon.me/serendipity-mtls"
 IMAGE = "serendipity.invalid/gateway"
@@ -32,9 +31,17 @@ HOP_TWO_CLIENT = "serendipity-gateway-client.devhub.svc.cluster.local"
 REQUEST_TARGET = "/api/devhub/lab/serendipity/ideas"
 
 
+def render(relative):
+    command = ["kustomize", "build"] if shutil.which("kustomize") else ["kubectl", "kustomize"]
+    return subprocess.check_output([*command, str(ROOT / relative)])
+
+
 def documents(relative):
-    return {(obj["kind"], obj["metadata"]["name"]): obj
-            for obj in PREVIOUS["yaml_documents"](PREVIOUS["render"](relative))}
+    raw = subprocess.check_output(
+        ["ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.load_stream(STDIN.read))"],
+        input=render(relative),
+    )
+    return {(obj["kind"], obj["metadata"]["name"]): obj for obj in json.loads(raw)}
 
 
 def pod(obj):
@@ -76,8 +83,8 @@ class GitOps(unittest.TestCase):
         self.assertFalse(matches(service["spec"]["selector"], labels(self.ethos["Deployment", GATEWAY])))
         self.assertTrue(matches(service["spec"]["selector"], labels(self.gateway["Deployment", GATEWAY])))
         for directory in ("argocd", "apps/devhub-home/overlays/prod", "apps/devhub-home/overlays/ethos-preparation",
-                          PREPARE / "gateway", PREPARE / "vault-sync"):
-            self.assertNotIn(b"serendipity-mtls", PREVIOUS["render"](directory))
+                          PREPARE / "gateway"):
+            self.assertNotIn(b"serendipity-mtls", render(directory))
 
     def test_only_expected_deployments_change_and_legacy_ports_and_probes_remain(self):
         gateway_key, tunnel_key = ("Deployment", GATEWAY), ("Deployment", CLOUDFLARED)

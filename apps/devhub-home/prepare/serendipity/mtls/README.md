@@ -28,6 +28,8 @@ Gateway → serendipity-web.devhub.svc.cluster.local:8443
 
 `02-gateway`와 `03-relay`는 예약된 무효 이미지 이름 `serendipity.invalid/gateway`를 쓴다. 운영자가 승인된 후보를 별도의 적용 트리에서 다이제스트로 치환한다. 상위 Kustomization의 `images`는 같은 자리표시자를 한 번만 치환한다. Gateway의 `serendipity-client-key-approval-required` 참조는 소유자가 확인한 기존 Secret 이름·키로 치환한다. 네 TLS Secret 및 서명 키를 별도로 확인하고 이미지 출처·서명·플랫폼·Gateway와 릴레이의 다이제스트 동일성을 재대조한다. 검토용 경로나 미검증 후보를 기존 Argo에 연결하지 않는다.
 
+[점검창과 비용 원장 복구](recovery.md)는 단일 Web 교체와 두 SQLite 파일의 백업 전제를 정리한다.
+
 ## 인증서 발급과 교체
 
 오프라인의 독립 CA 두 개로 아래 네 leaf를 각각 발급한다. 각 leaf는 고유 개인키, 단일 DNS SAN, 한 가지 EKU를 갖고 CA 용도로 지정하지 않는다. 신뢰 체인과 권한, 만료 시각과 클러스터 시각을 확인한다. CN 대체, 추가 SAN, 와일드카드, 공유 개인키, 같은 CA를 두 구간에서 재사용하는 방식은 사용하지 않는다.
